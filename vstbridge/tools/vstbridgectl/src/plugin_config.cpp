@@ -243,6 +243,8 @@ std::vector<std::string> render_section(const std::string& key,
         out.push_back("hide_daw = true");
     if (options.vst3_prefer_32bit)
         out.push_back("vst3_prefer_32bit = true");
+    if (options.vst3_disable_ara)
+        out.push_back("vst3_disable_ara = true");
     if (!options.environment.empty()) {
         std::string line = "environment = [";
         for (size_t i = 0; i < options.environment.size(); ++i)
@@ -368,6 +370,8 @@ PluginOptions read_plugin_options(const PluginConfigTarget& target) {
             options.hide_daw = *node.value<bool>();
         } else if (name == "vst3_prefer_32bit" && node.is_boolean()) {
             options.vst3_prefer_32bit = *node.value<bool>();
+        } else if (name == "vst3_disable_ara" && node.is_boolean()) {
+            options.vst3_disable_ara = *node.value<bool>();
         } else if (name == "environment" && node.is_array()) {
             std::vector<std::string> entries;
             for (const auto& element : *node.as_array()) {

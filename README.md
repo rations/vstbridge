@@ -48,6 +48,21 @@ environment = ["WINEDLLOVERRIDES=d3d11,dxgi=n,b"]
 
 The variables are listed in the plugin's startup log, and changes apply the next time the plugin is loaded. The settings are per plugin, not per instance, and in a plugin group the plugin that starts the group decides the environment. See [Configuration](#configuration) for the details.
 
+### ARA 2 (Melodyne and similar)
+
+ARA lets a plugin such as Melodyne work on the audio of a clip directly, so it shows and edits the notes of the whole clip without first playing it back to "transfer" the audio. vstbridge bridges ARA 2 for 64-bit Windows VST3 plugins. Your DAW needs to support ARA in Linux VST3 plugins, as REAPER does.
+
+ARA support is new and experimental. It has been tested with the Melodyne 5.4.2 demo in REAPER (analysis, note editing, several tracks, saving and reopening a project, offline render) and with Celemony's ARA test suite. Other ARA plugins, such as VocAlign or RePitch, haven't been tested yet. Reports are welcome.
+
+To use it in REAPER:
+
+1. Make sure **Enable ARA for plug-ins that support it** is ticked in REAPER's Preferences, under Plug-ins. It needs a REAPER restart.
+2. Select an audio item and open its take FX chain (Shift+E, or right-click the item > Take > Show FX chain for active take), then add the plugin. Melodyne shows the item's notes straight away.
+
+If Melodyne asks you to play the audio to transfer it, REAPER is still using what it saved when it last scanned the plugin. Clear the cache and re-scan in Preferences > Plug-ins > VST.
+
+To use a plugin without ARA, tick **Disable ARA** for it in vstbridgectl's Plugins tab, or set `vst3_disable_ara = true` in `vstbridge.toml`. The DAW then sees it as a plain VST3 plugin, as in earlier versions of vstbridge. 32-bit plugins are always loaded without ARA.
+
 ---
 
 ## Requirements
@@ -136,6 +151,7 @@ Lists every plugin found in your plugin directories. Double-click a plugin, or s
 
 - the plugin group
 - the editor and compatibility options
+- for VST3 plugins, **Disable ARA**
 - the editor frame rate
 - extra Wine environment variables, one `KEY=VALUE` per line, for example `WINEDLLOVERRIDES=d3d11,dxgi=n,b`
 
@@ -303,6 +319,7 @@ vstbridge adds a few options on top of yabridge's:
 | `editor_coordinate_hack` | `{true,false}` | Move the Wine window back to `(0, 0)` after every resize. This helps plugins that draw their GUI offset by the window's screen position. Defaults to `false`. |
 | `editor_popup_fix` | `{true,false}` | Fix JUCE popup menus that close as soon as they open with Wine 10.x and later (Superior Drummer 3, EZdrummer 3, Hofa). Defaults to `false`. |
 | `environment` | `["KEY=VALUE", ...]` | Extra environment variables for this plugin's Wine host process. They override vstbridge's own settings, including `WINEPREFIX`. Defaults to none. |
+| `vst3_disable_ara` | `{true,false}` | Load this VST3 plugin without ARA, so the DAW sees a plain VST3 plugin. See [ARA 2](#ara-2-melodyne-and-similar). Defaults to `false`. |
 
 `environment` lets plugins with different Wine requirements share one prefix. For example, you can give one plugin its own DLL overrides:
 
@@ -337,6 +354,6 @@ A few things to keep in mind:
 
 GPL-3.0 — same as upstream yabridge. Copyright in individual source files is retained by the original author, Robbert van der Helm.
 
-VST3 support is built with the Steinberg VST3 SDK 3.7.7, used under the terms of the GPL-3.0. VST2 support uses the VeSTige headers from LMMS and contains no code from Steinberg's VST2 SDK.
+VST3 support is built with the Steinberg VST3 SDK 3.7.7, used under the terms of the GPL-3.0. ARA support uses Celemony's ARA API 2.3.0 headers, under the Apache License 2.0. VST2 support uses the VeSTige headers from LMMS and contains no code from Steinberg's VST2 SDK.
 
 VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries. vstbridge is not affiliated with or endorsed by Steinberg.

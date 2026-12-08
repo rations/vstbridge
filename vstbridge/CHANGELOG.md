@@ -10,6 +10,15 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- ARA 2 support for 64-bit Windows VST3 plugins, such as Melodyne. In a DAW
+  that supports ARA in Linux VST3 plugins, like REAPER, an ARA plugin can now
+  work on a clip's audio directly, without first playing it back to transfer
+  it. It works with the x86_64 Winelib host and the PE hosts; 32-bit plugins
+  are loaded without ARA. ARA support is experimental: it has been tested with
+  the Melodyne 5.4.2 demo in REAPER and with Celemony's ARA test suite. To load
+  a plugin without ARA, set `vst3_disable_ara = true` in `vstbridge.toml`, or
+  tick **Disable ARA** for it in vstbridgectl-gtk's Plugins tab. Thanks to
+  @philzeo for the request (#29).
 - On aarch64, pure ARM64 Windows plugins now load through a new native ARM64
   plugin host, `vstbridge-host-arm64.exe`. The ARM64EC host can't load them:
   Wine refuses them with `STATUS_INVALID_IMAGE_FORMAT`. When a plugin comes in

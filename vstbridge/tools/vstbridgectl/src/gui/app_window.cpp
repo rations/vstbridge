@@ -1213,12 +1213,18 @@ void AppWindow::configure_plugin(size_t index) {
         "differently in specific DAWs.",
         opts.hide_daw);
     GtkWidget* prefer32_cb = nullptr;
+    GtkWidget* disable_ara_cb = nullptr;
     if (std::holds_alternative<Vst3Module>(plugin)) {
         prefer32_cb = make_option_check(grid, row,
             "Prefer the 32-bit version",
             "Use the 32-bit version of this VST3 plugin when the bundle "
             "contains both a 32-bit and a 64-bit version.",
             opts.vst3_prefer_32bit);
+        disable_ara_cb = make_option_check(grid, row,
+            "Disable ARA",
+            "Offer this plugin to the DAW as a plain VST3 plugin, without ARA. "
+            "Only matters for ARA plugins such as Melodyne.",
+            opts.vst3_disable_ara);
     }
 
     // Frame rate
@@ -1291,6 +1297,8 @@ void AppWindow::configure_plugin(size_t index) {
                 opts.hide_daw                    = toggle(hide_daw_cb);
                 if (prefer32_cb)
                     opts.vst3_prefer_32bit = toggle(prefer32_cb);
+                if (disable_ara_cb)
+                    opts.vst3_disable_ara = toggle(disable_ara_cb);
                 opts.frame_rate = toggle(fps_cb)
                     ? std::optional<double>(
                           gtk_spin_button_get_value(GTK_SPIN_BUTTON(fps_spin)))

@@ -47,6 +47,7 @@ struct PluginOptions {
     std::optional<double> frame_rate;
     bool hide_daw = false;
     bool vst3_prefer_32bit = false;
+    bool vst3_disable_ara = false;
     std::vector<std::string> environment;
 
     // Keys this struct doesn't know about (like `disable_pipes`), as
