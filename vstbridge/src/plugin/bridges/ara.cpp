@@ -977,6 +977,21 @@ AraId ara_new_id() noexcept {
     return next_ara_id.fetch_add(1);
 }
 
+namespace {
+
+// The oldest API generation the bridge can offer the DAW. On ARM, ARA starts at
+// 2.0 Final: `ARAInterface.h` doesn't declare the older generations there. A
+// Windows plugin in the ARM64EC host is x64 code and can still report them.
+#if ARA_CPU_ARM
+constexpr ARAAPIGeneration lowest_offered_api_generation =
+    kARAAPIGeneration_2_0_Final;
+#else
+constexpr ARAAPIGeneration lowest_offered_api_generation =
+    kARAAPIGeneration_1_0_Draft;
+#endif
+
+}  // namespace
+
 AraNativeFactory::AraNativeFactory(AraPluginBridge& bridge, AraFactoryInfo info)
     : bridge(bridge), info(std::move(info)) {
     for (const auto& id : this->info.compatible_document_archive_ids) {
@@ -987,7 +1002,9 @@ AraNativeFactory::AraNativeFactory(AraPluginBridge& bridge, AraFactoryInfo info)
     }
 
     factory.structSize = ara_size_for(this->info.fields, ara_factory_ends());
-    factory.lowestSupportedApiGeneration = this->info.lowest_api_generation;
+    factory.lowestSupportedApiGeneration =
+        std::max<ARAAPIGeneration>(this->info.lowest_api_generation,
+                                   lowest_offered_api_generation);
     // The bridge implements the API up to 2.3, so it doesn't offer anything
     // newer even if the plugin would support it
     factory.highestSupportedApiGeneration =
@@ -1174,10 +1191,11 @@ const ARAFactory* AraPluginBridge::factory_for(
     }
 
     // The plugin's factory has to support an API generation the bridge
-    // implements
-    if (info->lowest_api_generation < kARAAPIGeneration_1_0_Draft ||
+    // implements and can offer. 1 is the first generation, 1.0 Draft.
+    if (info->lowest_api_generation < 1 ||
         info->lowest_api_generation > kARAAPIGeneration_2_3_Final ||
         info->highest_api_generation < info->lowest_api_generation ||
+        info->highest_api_generation < lowest_offered_api_generation ||
         info->fields < ara_fields_in(kARAFactoryMinSize, ara_factory_ends())) {
         logger_.log("ARA: the plugin's ARA factory is not supported (API "
                     "generations " +
