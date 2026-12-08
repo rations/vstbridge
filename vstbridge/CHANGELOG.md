@@ -8,6 +8,16 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Moving a plugin editor no longer leaves the mouse clicks offset until the
+  editor is reopened, with XEmbed (the default). The editor's position on the
+  Wine side is now also refreshed when the pointer enters the editor or it gets
+  keyboard focus, as it already was without XEmbed. This also fixes editors
+  that stopped taking clicks after being moved to another monitor with
+  xwayland-satellite. Thanks to @adaster98 for the fix and @mgnsk for testing
+  it.
+
 ## [0.0.5] - 2026-11-06
 
 ### Fixed
