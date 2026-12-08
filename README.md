@@ -258,7 +258,7 @@ Install `vstbridge-host-32.exe`, `vstbridge-host-32-unixlib.so` and `vstbridge-h
 | `vstbridge-host-32.exe` | Wine 32-bit plugin host process (`bitbridge` or `pe-bitbridge`) |
 | `vstbridge-host-32-unixlib.so` | The 32-bit PE host's Linux side on a WoW64 Wine (`pe-bitbridge`) |
 | `vstbridge-host-32-unixlib-i386.so` | The 32-bit PE host's Linux side on a Wine with a 32-bit Unix side (`pe-bitbridge`) |
-| `vstbridge-host-arm64.exe` | Wine plugin host for pure ARM64 plugins on aarch64 (built with `cross-mingw-aarch64.conf`, see [aarch64/README.md](aarch64/README.md)) |
+| `vstbridge-host-arm64.exe` | Wine plugin host for pure ARM64 plugins on aarch64 (built with `cross-mingw-aarch64.conf`, see [aarch64/README.md](https://github.com/rations/vstbridge/blob/master/aarch64/README.md)) |
 | `vstbridge-host-arm64-unixlib.so` | The ARM64 host's Linux side |
 
 ### Building vstbridgectl
