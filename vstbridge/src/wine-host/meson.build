@@ -135,6 +135,7 @@ if with_vst3
     '../common/serialization/vst3/plugin/unit-info.cpp',
     '../common/serialization/vst3/plugin/xml-representation-controller.cpp',
     '../common/serialization/vst3/plugin-factory/plugin-factory.cpp',
+    '../common/serialization/ara.cpp',
     '../common/serialization/vst3/attribute-list.cpp',
     '../common/serialization/vst3/base.cpp',
     '../common/serialization/vst3/bstream.cpp',
