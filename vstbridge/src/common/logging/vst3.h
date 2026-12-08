@@ -63,6 +63,7 @@ class Vst3Logger {
     // Main thread control messages
     bool log_request(bool is_host_plugin,
                      const Vst3PluginFactoryProxy::Construct&);
+    bool log_request(bool is_host_plugin, const SetUpAra&);
     bool log_request(bool is_host_plugin, const Vst3PlugViewProxy::Destruct&);
     bool log_request(bool is_host_plugin, const Vst3PluginProxy::Construct&);
     bool log_request(bool is_host_plugin, const Vst3PluginProxy::Destruct&);

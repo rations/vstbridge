@@ -176,6 +176,13 @@ class Configuration {
     bool vst3_prefer_32bit = false;
 
     /**
+     * Hide a VST3 plugin's ARA support from the host, so it's used as a plain
+     * VST3 plugin. This is an escape hatch for when ARA doesn't work with a
+     * plugin.
+     */
+    bool vst3_disable_ara = false;
+
+    /**
      * Extra environment variables for the Wine plugin host process, as
      * `KEY=VALUE` strings. These are applied after vstbridge's own changes to
      * the environment, so they can override things like `WINEPREFIX`. This is
@@ -230,6 +237,7 @@ class Configuration {
         s.value1b(hide_daw);
         s.value1b(editor_disable_host_scaling);
         s.value1b(vst3_prefer_32bit);
+        s.value1b(vst3_disable_ara);
         s.container(environment, 1024,
                     [](S& s, auto& v) { s.text1b(v, 32768); });
 

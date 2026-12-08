@@ -27,6 +27,7 @@
 #include "../../common/configuration.h"
 #include "../../common/mutual-recursion.h"
 #include "../editor.h"
+#include "ara.h"
 #include "common.h"
 
 // Forward declarations
@@ -434,6 +435,20 @@ class Vst3Bridge : public HostBridge {
      */
     Vst3Logger logger_;
 
+    /**
+     * The object created through the plugin factory with this instance ID, or
+     * a null pointer if there's none.
+     */
+    Steinberg::IPtr<Steinberg::FUnknown> instance_object(
+        size_t instance_id) noexcept;
+
+    /**
+     * The Windows VST3 plugin's plugin factory.
+     */
+    VST3::Hosting::PluginFactory plugin_factory() const {
+        return module_->getFactory();
+    }
+
    private:
     /**
      * Generate a nique instance identifier using an atomic fetch-and-add. This
@@ -563,4 +578,11 @@ class Vst3Bridge : public HostBridge {
      *       `IComponentHandler::performEdit()` wasn't called from there.
      */
     MutualRecursionHelper<Win32Thread> audio_thread_mutual_recursion_;
+
+    std::mutex ara_mutex_;
+    /**
+     * The ARA side of this bridge, set up when the native side asks for it.
+     * This is declared last so it's torn down before anything it uses.
+     */
+    std::unique_ptr<AraBridge> ara_;
 };

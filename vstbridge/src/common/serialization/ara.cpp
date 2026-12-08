@@ -18,6 +18,13 @@
 
 #include <cstring>
 
+// The interface IDs from `ARAVST3.h`. `DECLARE_CLASS_IID` only declares them.
+namespace ARA {
+DEF_CLASS_IID(IMainFactory)
+DEF_CLASS_IID(IPlugInEntryPoint)
+DEF_CLASS_IID(IPlugInEntryPoint2)
+}  // namespace ARA
+
 using namespace ARA;
 
 namespace {

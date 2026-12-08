@@ -261,6 +261,18 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
                                    Steinberg::IBStream* data) override;
 
     // From `IUnitInfo`
+    // From `ARA::IPlugInEntryPoint`
+    const ARA::ARAFactory* PLUGIN_API getFactory() override;
+    const ARA::ARAPlugInExtensionInstance* PLUGIN_API bindToDocumentController(
+        ARA::ARADocumentControllerRef documentControllerRef) override;
+
+    // From `ARA::IPlugInEntryPoint2`
+    const ARA::ARAPlugInExtensionInstance* PLUGIN_API
+    bindToDocumentControllerWithRoles(
+        ARA::ARADocumentControllerRef documentControllerRef,
+        ARA::ARAPlugInInstanceRoleFlags knownRoles,
+        ARA::ARAPlugInInstanceRoleFlags assignedRoles) override;
+
     int32 PLUGIN_API getUnitCount() override;
     tresult PLUGIN_API
     getUnitInfo(int32 unitIndex,
@@ -398,6 +410,12 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
     Steinberg::FUnknownPtr<Steinberg::Vst::IUnitHandler2> unit_handler_2_;
 
    private:
+    /**
+     * Hide the ARA entry point interfaces when the DAW may not use ARA with
+     * this plugin.
+     */
+    void hide_ara_if_not_allowed() noexcept;
+
     /**
      * Query information for all of the plugin's parameters and writes the
      * results to `function_result_cache_` if necessary. Otherwise does nothing.

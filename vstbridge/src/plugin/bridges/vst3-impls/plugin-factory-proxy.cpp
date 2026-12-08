@@ -55,6 +55,33 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
     const Steinberg::FUID requested_iid = Steinberg::FUID::fromTUID(
         *reinterpret_cast<const Steinberg::TUID*>(&*_iid));
 
+    // The plugin's ARA factory. The host finds it through the factory's
+    // classes, see `hide_ara_classes()` for when those are hidden.
+    if (requested_iid == ARA::IMainFactory::iid) {
+        AraPluginBridge* ara = bridge_.ara();
+        if (!ara) {
+            bridge_.logger_.log_query_interface(
+                "In IPluginFactory::createInstance()",
+                Steinberg::kNotImplemented, requested_iid);
+            return Steinberg::kNotImplemented;
+        }
+
+        const AraId object = ara_new_id();
+        const auto response = ara->send(
+            AraControl::CreateMainFactory{.object = object, .cid = cid_array});
+        const ARA::ARAFactory* factory = ara->factory_for(response.factory);
+        if (!factory) {
+            if (response.factory) {
+                ara->send(AraControl::DestroyMainFactory{.object = object});
+            }
+            return Steinberg::kResultFalse;
+        }
+
+        *obj = static_cast<ARA::IMainFactory*>(
+            new AraMainFactoryProxy(*ara, object, factory));
+        return Steinberg::kResultOk;
+    }
+
     Vst3PluginProxy::Construct::Interface requested_interface;
     if (requested_iid == Steinberg::Vst::IComponent::iid) {
         requested_interface = Vst3PluginProxy::Construct::Interface::IComponent;

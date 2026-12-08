@@ -334,10 +334,17 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
                         request)
                     -> YaPlugInterfaceSupport::IsPlugInterfaceSupported::
                         Response {
-                            // TODO: For correctness' sake we should
-                            //       automatically reject queries for interfaces
-                            //       we don't yet or can't implement, like the
-                            //       ARA interfaces.
+                            // The plugin can't use ARA when it's disabled, so
+                            // the DAW's ARA interfaces are hidden too
+                            const Steinberg::FUID iid = Steinberg::FUID::fromTUID(
+                                request.iid.get_native_uid().data());
+                            if (!ara_allowed() &&
+                                (iid == ARA::IMainFactory::iid ||
+                                 iid == ARA::IPlugInEntryPoint::iid ||
+                                 iid == ARA::IPlugInEntryPoint2::iid)) {
+                                return Steinberg::kResultFalse;
+                            }
+
                             if (request.owner_instance_id) {
                                 const auto& [proxy_object, _] =
                                     get_proxy(*request.owner_instance_id);
@@ -423,6 +430,75 @@ Vst3PluginBridge::~Vst3PluginBridge() noexcept {
     }
 }
 
+bool Vst3PluginBridge::ara_allowed() const noexcept {
+    return !config_.vst3_disable_ara &&
+           info_.plugin_arch_ != LibArchitecture::dll_32;
+}
+
+AraPluginBridge* Vst3PluginBridge::ara() {
+    if (!ara_allowed()) {
+        return nullptr;
+    }
+
+    std::lock_guard lock(ara_mutex_);
+    if (!ara_ && !ara_unavailable_) {
+        // The sockets exist before the Wine side is asked to connect to them,
+        // and accepting the connections then doesn't block
+        auto ara = std::make_unique<AraPluginBridge>(
+            io_context_, sockets_.base_dir_, generic_logger_);
+        if (send_message(SetUpAra{})) {
+            ara->connect();
+            ara_ = std::move(ara);
+        } else {
+            logger_.log("ARA: this plugin host can't host ARA plugins");
+            ara_unavailable_ = true;
+        }
+    }
+
+    return ara_.get();
+}
+
+AraPluginBridge* Vst3PluginBridge::ara_if_set_up() noexcept {
+    std::lock_guard lock(ara_mutex_);
+    return ara_.get();
+}
+
+/**
+ * Hide the plugin's ARA factory classes, for when the DAW may not use ARA with
+ * this plugin. The host finds ARA support through these classes.
+ */
+static void hide_ara_classes(YaPluginFactory3::ConstructArgs& args) {
+    std::vector<size_t> ara_classes;
+    for (int i = 0; i < args.num_classes; i++) {
+        const auto is_ara = [](const auto& infos, size_t index) {
+            return index < infos.size() && infos[index] &&
+                   strncmp(infos[index]->category, kARAMainFactoryClass,
+                           sizeof(infos[index]->category)) == 0;
+        };
+        if (is_ara(args.class_infos_1, i) || is_ara(args.class_infos_2, i) ||
+            (i < static_cast<int>(args.class_infos_unicode.size()) &&
+             args.class_infos_unicode[i] &&
+             strncmp(args.class_infos_unicode[i]->category,
+                     kARAMainFactoryClass,
+                     sizeof(args.class_infos_unicode[i]->category)) == 0)) {
+            ara_classes.push_back(i);
+        }
+    }
+
+    // Erase from the back so the earlier indices stay valid
+    for (auto it = ara_classes.rbegin(); it != ara_classes.rend(); it++) {
+        const auto erase = [&](auto& infos) {
+            if (*it < infos.size()) {
+                infos.erase(infos.begin() + *it);
+            }
+        };
+        erase(args.class_infos_1);
+        erase(args.class_infos_2);
+        erase(args.class_infos_unicode);
+        args.num_classes--;
+    }
+}
+
 Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
     // This works the same way as the default implementation in
     // `public.sdk/source/main/pluginfactory.h`, with the exception that we back
@@ -438,6 +514,9 @@ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
             sockets_.host_plugin_control_.send_message(
                 Vst3PluginFactoryProxy::Construct{},
                 std::pair<Vst3Logger&, bool>(logger_, true));
+        if (!ara_allowed()) {
+            hide_ara_classes(factory_args.plugin_factory_args);
+        }
         plugin_factory_ = Steinberg::owned(
             new Vst3PluginFactoryProxyImpl(*this, std::move(factory_args)));
     }

@@ -22,6 +22,7 @@
 #include "../../common/communication/vst3.h"
 #include "../../common/logging/vst3.h"
 #include "../../common/mutual-recursion.h"
+#include "ara.h"
 #include "common.h"
 #include "vst3-impls/plugin-factory-proxy.h"
 
@@ -194,6 +195,26 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
      * The logging facility used for this instance of vstbridge. Wraps around
      * `PluginBridge::generic_logger`.
      */
+    /**
+     * Whether the DAW may use the plugin's ARA support: ARA isn't disabled in
+     * the configuration, and the plugin is 64-bit. The 32-bit plugin hosts
+     * can't host ARA plugins.
+     */
+    bool ara_allowed() const noexcept;
+
+    /**
+     * The ARA side of this bridge. It's set up the first time this is called,
+     * so plugins the DAW doesn't use ARA with never open the ARA sockets.
+     * Returns a null pointer if ARA isn't allowed or the Wine side can't host
+     * ARA plugins.
+     */
+    AraPluginBridge* ara();
+
+    /**
+     * The ARA side of this bridge if it's set up, without setting it up.
+     */
+    AraPluginBridge* ara_if_set_up() noexcept;
+
     Vst3Logger logger_;
 
    private:
@@ -245,4 +266,16 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
      * response. This is used in `Vst3PlugViewProxyImpl::run_loop_tasks()`.
      */
     MutualRecursionHelper<std::jthread> mutual_recursion_;
+
+    std::mutex ara_mutex_;
+    /**
+     * Declared last so it's destroyed first, before the sockets and the IO
+     * context it uses.
+     */
+    std::unique_ptr<AraPluginBridge> ara_;
+    /**
+     * Set when the Wine side said it can't host ARA plugins, so it's only
+     * asked once.
+     */
+    bool ara_unavailable_ = false;
 };

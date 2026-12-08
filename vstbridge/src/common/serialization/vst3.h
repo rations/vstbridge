@@ -22,6 +22,7 @@
 
 #include "../bitsery/ext/message-reference.h"
 #include "../utils.h"
+#include "ara.h"
 #include "common.h"
 #include "vst3/component-handler-proxy.h"
 #include "vst3/connection-point-proxy.h"
@@ -58,6 +59,7 @@
  */
 using Vst3ControlRequest =
     std::variant<Vst3PluginFactoryProxy::Construct,
+                 SetUpAra,
                  Vst3PlugViewProxy::Destruct,
                  Vst3PluginProxy::Construct,
                  Vst3PluginProxy::Destruct,

@@ -44,6 +44,7 @@ Vst3PluginProxyImpl::ContextMenu::ContextMenu(
 Vst3PluginProxyImpl::Vst3PluginProxyImpl(Vst3PluginBridge& bridge,
                                          Vst3PluginProxy::ConstructArgs&& args)
     : Vst3PluginProxy(std::move(args)), bridge_(bridge) {
+    hide_ara_if_not_allowed();
     bridge.register_plugin_proxy(*this);
 }
 
@@ -54,6 +55,19 @@ Vst3PluginProxyImpl::~Vst3PluginProxyImpl() noexcept {
     bridge_.send_message(
         Vst3PluginProxy::Destruct{.instance_id = instance_id()});
     bridge_.unregister_plugin_proxy(*this);
+
+    // Destroying the plugin instance unbinds it from its ARA document
+    // controller
+    if (AraPluginBridge* ara = bridge_.ara_if_set_up()) {
+        ara->forget_instance(instance_id());
+    }
+}
+
+void Vst3PluginProxyImpl::hide_ara_if_not_allowed() noexcept {
+    if (!bridge_.ara_allowed()) {
+        YaPlugInEntryPoint::disable();
+        YaPlugInEntryPoint2::disable();
+    }
 }
 
 tresult PLUGIN_API
@@ -1049,6 +1063,7 @@ tresult PLUGIN_API Vst3PluginProxyImpl::initialize(FUnknown* context) {
         //       update the list of interfaces we support for this object.
         update_supported_interfaces(
             std::move(response.updated_plugin_interfaces));
+        hide_ara_if_not_allowed();
 
         return response.result;
     } else {
@@ -1363,4 +1378,40 @@ void Vst3PluginProxyImpl::clear_bus_cache() noexcept {
     if (processing_bus_cache_) {
         processing_bus_cache_.emplace();
     }
+}
+
+const ARA::ARAFactory* PLUGIN_API Vst3PluginProxyImpl::getFactory() {
+    AraPluginBridge* ara = bridge_.ara();
+    if (!ara) {
+        return nullptr;
+    }
+
+    return ara->factory_for(
+        ara->send(AraControl::GetEntryPointFactory{.instance_id = instance_id()})
+            .factory);
+}
+
+const ARA::ARAPlugInExtensionInstance* PLUGIN_API
+Vst3PluginProxyImpl::bindToDocumentController(
+    ARA::ARADocumentControllerRef documentControllerRef) {
+    AraPluginBridge* ara = bridge_.ara();
+    if (!ara) {
+        return nullptr;
+    }
+
+    return ara->bind(instance_id(), documentControllerRef, false, 0, 0);
+}
+
+const ARA::ARAPlugInExtensionInstance* PLUGIN_API
+Vst3PluginProxyImpl::bindToDocumentControllerWithRoles(
+    ARA::ARADocumentControllerRef documentControllerRef,
+    ARA::ARAPlugInInstanceRoleFlags knownRoles,
+    ARA::ARAPlugInInstanceRoleFlags assignedRoles) {
+    AraPluginBridge* ara = bridge_.ara();
+    if (!ara) {
+        return nullptr;
+    }
+
+    return ara->bind(instance_id(), documentControllerRef, true, knownRoles,
+                     assignedRoles);
 }

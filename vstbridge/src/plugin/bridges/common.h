@@ -320,6 +320,9 @@ class PluginBridge {
         if (config_.vst3_prefer_32bit) {
             other_options.push_back("vst3: prefer 32-bit");
         }
+        if (config_.vst3_disable_ara) {
+            other_options.push_back("vst3: ARA disabled");
+        }
         for (const auto& variable : config_.environment) {
             other_options.push_back("env: " + variable);
         }

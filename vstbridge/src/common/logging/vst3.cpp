@@ -80,6 +80,12 @@ bool Vst3Logger::log_request(bool is_host_plugin,
     });
 }
 
+bool Vst3Logger::log_request(bool is_host_plugin, const SetUpAra&) {
+    return log_request_base(is_host_plugin, [&](auto& message) {
+        message << "SetUpAra()";
+    });
+}
+
 bool Vst3Logger::log_request(bool is_host_plugin,
                              const Vst3PlugViewProxy::Destruct& request) {
     return log_request_base(is_host_plugin, [&](auto& message) {

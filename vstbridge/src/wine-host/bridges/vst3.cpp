@@ -134,6 +134,20 @@ void Vst3Bridge::run() {
                 return Vst3PluginFactoryProxy::ConstructArgs(
                     module_->getFactory().get());
             },
+            [&](const SetUpAra&) -> SetUpAra::Response {
+#if VSTBRIDGE_ARA_HOST
+                std::lock_guard lock(ara_mutex_);
+                if (!ara_) {
+                    ara_ = std::make_unique<AraBridge>(
+                        *this, main_context_.context_, sockets_.base_dir_);
+                }
+                return true;
+#else
+                // ARA plugins are 64-bit only, and the 32-bit hosts are built
+                // without the calling convention to call them
+                return false;
+#endif
+            },
             [&](const Vst3PlugViewProxy::Destruct& request)
                 -> Vst3PlugViewProxy::Destruct::Response {
                 main_context_
@@ -221,6 +235,12 @@ void Vst3Bridge::run() {
             },
             [&](const Vst3PluginProxy::Destruct& request)
                 -> Vst3PluginProxy::Destruct::Response {
+                {
+                    std::lock_guard lock(ara_mutex_);
+                    if (ara_) {
+                        ara_->forget_instance(request.instance_id);
+                    }
+                }
                 unregister_object_instance(request.instance_id);
                 return Ack{};
             },
@@ -1357,7 +1377,18 @@ void Vst3Bridge::unregister_context_menu(
 }
 
 void Vst3Bridge::close_sockets() {
+    {
+        std::lock_guard lock(ara_mutex_);
+        ara_.reset();
+    }
     sockets_.close();
+}
+
+Steinberg::IPtr<Steinberg::FUnknown> Vst3Bridge::instance_object(
+    size_t instance_id) noexcept {
+    std::shared_lock lock(object_instances_mutex_);
+    const auto it = object_instances_.find(instance_id);
+    return it != object_instances_.end() ? it->second.object : nullptr;
 }
 
 size_t Vst3Bridge::generate_instance_id() noexcept {

@@ -108,10 +108,10 @@ constexpr size_t max_channels = 1 << 13;
  */
 constexpr size_t archive_chunk = 1 << 20;
 /**
- * The most sample frames per channel an audio reader's shared memory holds.
- * Larger reads are split.
+ * The most sample bytes, over all channels, one `readAudioSamples()` message
+ * carries. Larger reads are split.
  */
-constexpr size_t reader_frames = 1 << 16;
+constexpr size_t reader_bytes = 1 << 22;
 }  // namespace ara_limits
 
 /**
@@ -790,6 +790,19 @@ struct AraContentReaderResponse {
                   s.ext(v, bitsery::ext::InPlaceVariant{});
               });
     }
+};
+
+/**
+ * Sent over the VST3 control socket the first time the DAW uses ARA. By then
+ * the native side has created the ARA sockets, and the Wine side connects to
+ * them before it replies. The reply says whether the Wine side can host ARA
+ * plugins at all: the 32-bit hosts can't.
+ */
+struct SetUpAra {
+    using Response = PrimitiveResponse<bool>;
+
+    template <typename S>
+    void serialize(S&) {}
 };
 
 // Messages from the DAW to the plugin, sent by the native side over the ARA
@@ -1484,8 +1497,7 @@ void serialize(S& s, AraControlRequest& payload) {
 struct AraCallback {
 
 /**
- * `createAudioReaderForSource()`. The native side creates a shared memory
- * buffer for the reader's samples.
+ * `createAudioReaderForSource()`.
  */
 struct CreateAudioReader {
     struct Response {
@@ -1493,16 +1505,16 @@ struct CreateAudioReader {
          * 0 if the DAW returned no reader.
          */
         AraId reader;
-        std::string shm_name;
+        /**
+         * The audio source's channel count, which is the number of buffers
+         * `readAudioSamples()` fills.
+         */
         int32_t channel_count;
-        uint32_t capacity_frames;
 
         template <typename S>
         void serialize(S& s) {
             s.value8b(reader);
-            s.text1b(shm_name, 4096);
             s.value4b(channel_count);
-            s.value4b(capacity_frames);
         }
     };
 
@@ -1519,11 +1531,24 @@ struct CreateAudioReader {
 };
 
 /**
- * `readAudioSamples()` for at most the reader's capacity. The samples end up in
- * the reader's shared memory, channel after channel.
+ * `readAudioSamples()` for at most `ara_limits::reader_bytes` bytes over all
+ * channels. The plugin may call this from any non-realtime thread.
  */
 struct ReadAudioSamples {
-    using Response = PrimitiveResponse<int32_t>;
+    struct Response {
+        int32_t result;
+        /**
+         * The samples, channel after channel, as floats or doubles depending
+         * on how the reader was created. Empty if the read failed.
+         */
+        std::vector<uint8_t> samples;
+
+        template <typename S>
+        void serialize(S& s) {
+            s.value4b(result);
+            s.container1b(samples, ara_limits::reader_bytes);
+        }
+    };
 
     AraId dc;
     AraId reader;
