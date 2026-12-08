@@ -8,6 +8,19 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- On aarch64, pure ARM64 Windows plugins now load through a new native ARM64
+  plugin host, `vstbridge-host-arm64.exe`. The ARM64EC host can't load them:
+  Wine refuses them with `STATUS_INVALID_IMAGE_FORMAT`. When a plugin comes in
+  both architectures, the ARM64 version is used if the ARM64 host is
+  installed, and the x86_64 version if not: the `arm64-win` module of a VST3
+  bundle, or for VST2 with the centralized location, an ARM64 `.dll` next to
+  the x86_64 `.dll` of the same plugin (such as `TruePianosARM64.dll` next to
+  `TruePianos.dll`). `vstbridgectl status` now lists ARM64 plugins as ARM64
+  instead of 64-bit, and shows the ARM64 host. The Pivuan packages include the
+  new host. Thanks to @linux-leo.
+
 ### Fixed
 
 - Moving a plugin editor no longer leaves the mouse clicks offset until the
@@ -17,6 +30,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   that stopped taking clicks after being moved to another monitor with
   xwayland-satellite. Thanks to @adaster98 for the fix and @mgnsk for testing
   it.
+- The plugin host no longer reads uninitialized memory when it checks the
+  architecture of a truncated or unreadable `.dll` file. It now reports the
+  file as not a valid `.dll`.
 
 ## [0.0.5] - 2026-11-06
 

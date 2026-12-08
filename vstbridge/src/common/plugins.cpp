@@ -27,21 +27,25 @@ LibArchitecture find_dll_architecture(const fs::path& plugin_path) {
 
     // The linker will place the offset where the PE signature is placed at the
     // end of the MS-DOS stub, at offset 0x3c
-    uint32_t pe_signature_offset;
+    uint32_t pe_signature_offset = 0;
     file.seekg(0x3c);
     file.read(reinterpret_cast<char*>(&pe_signature_offset),
               sizeof(pe_signature_offset));
 
     // The PE32 signature will be followed by a magic number that indicates the
     // target architecture of the binary
-    uint32_t pe_signature;
-    uint16_t machine_type;
-    file.seekg(pe_signature_offset);
-    file.read(reinterpret_cast<char*>(&pe_signature), sizeof(pe_signature));
-    file.read(reinterpret_cast<char*>(&machine_type), sizeof(machine_type));
+    uint32_t pe_signature = 0;
+    uint16_t machine_type = 0;
+    if (file) {
+        file.seekg(pe_signature_offset);
+        file.read(reinterpret_cast<char*>(&pe_signature), sizeof(pe_signature));
+        file.read(reinterpret_cast<char*>(&machine_type), sizeof(machine_type));
+    }
 
+    // A file that's too short or can't be read fails the check below instead
+    // of leaving these values uninitialized
     constexpr char expected_pe_signature[4] = {'P', 'E', '\0', '\0'};
-    if (pe_signature !=
+    if (!file || pe_signature !=
         *reinterpret_cast<const uint32_t*>(expected_pe_signature)) {
         throw std::runtime_error("'" + plugin_path.string() +
                                  "' is not a valid .dll file");

@@ -71,7 +71,7 @@ Pivuan Audio installs vstbridge from the Pivuan apt repository. `vstbridge` depe
 | `wine-fex` | Wine and FEX in `/opt/vstbridge/wine`. `wine`, `winecfg` and Wine's other programs in `/usr/bin`. The "Wine Windows Program Loader" for opening `.exe` and `.msi` files, and Wine Configuration and Uninstall Windows Programs menu entries. |
 | `wine-fex-i386` | Wine's 32-bit Windows side, for 32-bit programs such as many installers, and for 32-bit plugins. |
 | `wine-fex-mono` | The wine-mono installer, so creating a Wine prefix needs no download. |
-| `vstbridge` | The plugin libraries and the plugin hosts in `/usr/lib/aarch64-linux-gnu`, plus `vstbridgectl` and `vstbridgectl-gtk` in `/usr/bin`. `vstbridge-host.exe` (ARM64EC) loads 64-bit plugins. `vstbridge-host-32.exe` (i686, built with `cross-mingw-i686.conf`) loads 32-bit ones: Wine runs it through WoW64 with FEX's `libwow64fex.dll`, and its unixlib, `vstbridge-host-32-unixlib.so`, is built for aarch64. All of the 32-bit host's code is emulated, not only the plugin's as with ARM64EC. |
+| `vstbridge` | The plugin libraries and the plugin hosts in `/usr/lib/aarch64-linux-gnu`, plus `vstbridgectl` and `vstbridgectl-gtk` in `/usr/bin`. `vstbridge-host.exe` (ARM64EC) loads 64-bit plugins. `vstbridge-host-32.exe` (i686, built with `cross-mingw-i686.conf`) loads 32-bit ones: Wine runs it through WoW64 with FEX's `libwow64fex.dll`, and its unixlib, `vstbridge-host-32-unixlib.so`, is built for aarch64. All of the 32-bit host's code is emulated, not only the plugin's as with ARM64EC. `vstbridge-host-arm64.exe` (plain aarch64, built with `cross-mingw-aarch64.conf`) loads pure ARM64 plugins natively, with its own aarch64 `vstbridge-host-arm64-unixlib.so`. |
 
 - The Wine packages conflict with Debian's `wine`, because both install `/usr/bin/wine`.
 - The apt repository is a GitHub branch, and GitHub refuses files over 100 MiB. That's why Wine is
@@ -94,6 +94,32 @@ regular PE executable instead (`meson setup -Dwine-host=pe --cross-file cross-ar
 Wine's own AF_UNIX support (wine-staging's `ws2_32-af_unix` patches) was measured and rejected:
 a 64 byte round trip took about 123 µs, against 13.7 µs through the unixlib and 13.6 µs between
 two native Linux processes on the Pi 5.
+
+### ARM64 plugins
+
+The ARM64EC host can load x86_64 and ARM64X (hybrid) plugins, but Wine refuses pure ARM64 ones
+(`STATUS_INVALID_IMAGE_FORMAT`). Those go to a second host, `vstbridge-host-arm64.exe`, the same
+PE host built for plain aarch64 in its own build directory:
+
+```shell
+meson setup build-arm64 --buildtype=release -Dwine-host=pe \
+  --cross-file cross-mingw-aarch64.conf -Dwine-loader=/opt/vstbridge/wine/bin/wine
+ninja -C build-arm64
+```
+
+Install `vstbridge-host-arm64.exe` and `vstbridge-host-arm64-unixlib.so` next to the other hosts.
+When it's installed, the ARM64 version of a plugin is preferred over its x86_64 version:
+
+- VST3: the `arm64-win` module of a bundle, before `x86_64-win`.
+- VST2: with the centralized VST2 location, vstbridgectl attaches an ARM64 `.dll` to the x86_64
+  `.dll` of the same plugin in the same directory (for example `TruePianosARM64.dll` next to
+  `TruePianos.dll`) and links it as `<name>.arm64.dll` next to the bridged plugin. An ARM64 `.dll`
+  without an x86_64 counterpart, or any ARM64 `.dll` with the inline VST2 location, is set up as a
+  plugin of its own.
+
+Without the ARM64 host, the x86_64 version is used, and ARM64 plugins go to the ARM64EC host as
+before. `vstbridgectl status` lists ARM64 plugins as `ARM64` and shows whether the ARM64 host was
+found.
 
 The native plugin starts the host with `/opt/vstbridge/wine/bin/wine` (the `wine-loader` build
 option), unless `WINELOADER` is set.

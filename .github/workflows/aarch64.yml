@@ -236,6 +236,17 @@ jobs:
             -Dwine-loader=/opt/vstbridge/wine/bin/wine
           ninja -C build32
 
+      # Pure ARM64 plugins can't be loaded by the ARM64EC host, so they get a host built for
+      # plain aarch64, with its own aarch64 unixlib. The native libraries above start it for
+      # ARM64 plugins when it's installed next to the other hosts.
+      - name: Build the ARM64 plugin host
+        working-directory: vstbridge
+        run: |
+          meson setup build-arm64 --buildtype=release \
+            -Dwine-host=pe --cross-file cross-mingw-aarch64.conf \
+            -Dwine-loader=/opt/vstbridge/wine/bin/wine
+          ninja -C build-arm64
+
       - name: Build vstbridgectl
         working-directory: vstbridge/tools/vstbridgectl
         run: make -j"$(nproc)" WINE_LOADER=/opt/vstbridge/wine/bin/wine
@@ -246,6 +257,7 @@ jobs:
           fail=0
           for f in vstbridge/build/lib*.so vstbridge/build/vstbridge-host-unixlib.so \
                    vstbridge/build32/vstbridge-host-32-unixlib.so \
+                   vstbridge/build-arm64/vstbridge-host-arm64-unixlib.so \
                    vstbridge/tools/vstbridgectl/build/vstbridgectl*; do
             desc="$(file -b "$f")"
             echo "$f: $desc"
@@ -271,6 +283,18 @@ jobs:
             "PE32 executable"*"Intel i386"*) ;;
             *) echo "::error::$host32 is not a 32-bit x86 executable"; fail=1 ;;
           esac
+
+          host_arm64=vstbridge/build-arm64/vstbridge-host-arm64.exe
+          desc="$(file -b "$host_arm64")"
+          echo "$host_arm64: $desc"
+          case "$desc" in
+            "PE32+ executable"*"Aarch64"*|"PE32+ executable"*"ARM64"*) ;;
+            *) echo "::error::$host_arm64 is not an ARM64 executable"; fail=1 ;;
+          esac
+          if llvm-readobj --coff-load-config "$host_arm64" | grep -q '^CHPEMetadata \['; then
+            echo "::error::$host_arm64 is an ARM64EC/ARM64X executable, not plain ARM64"
+            fail=1
+          fi
           exit "$fail"
 
       # The tarball holds a single `vstbridge` directory, so extracting it in ~/.local/share
@@ -283,6 +307,7 @@ jobs:
           cp -a vstbridge/build/lib*.so vstbridge/build/vstbridge-host.exe \
             vstbridge/build/vstbridge-host-unixlib.so "$dist/"
           cp -a vstbridge/build32/vstbridge-host-32.exe vstbridge/build32/vstbridge-host-32-unixlib.so "$dist/"
+          cp -a vstbridge/build-arm64/vstbridge-host-arm64.exe vstbridge/build-arm64/vstbridge-host-arm64-unixlib.so "$dist/"
           cp -a vstbridge/tools/vstbridgectl/build/vstbridgectl vstbridge/tools/vstbridgectl/build/vstbridgectl-gtk "$dist/"
           cp -a vstbridge/install.sh vstbridge/uninstall.sh "$dist/"
           tar -C dist -czf dist/vstbridge-aarch64.tar.gz vstbridge
@@ -417,6 +442,13 @@ jobs:
           cat "$HOME/host-32.log"
           if ! grep -q "Usage: vstbridge-host-32.exe" "$HOME/host-32.log"; then
             echo "::error::the 32-bit plugin host did not start"
+            exit 1
+          fi
+          # The ARM64 host runs natively, and prints its usage once it has loaded its unixlib
+          wine /usr/lib/aarch64-linux-gnu/vstbridge-host-arm64.exe > "$HOME/host-arm64.log" 2>&1 || true
+          cat "$HOME/host-arm64.log"
+          if ! grep -q "Usage: vstbridge-host-arm64.exe" "$HOME/host-arm64.log"; then
+            echo "::error::the ARM64 plugin host did not start"
             exit 1
           fi
           wineserver -k || true

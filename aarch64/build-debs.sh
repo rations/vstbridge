@@ -290,11 +290,12 @@ libdir="$stage/usr/lib/$multiarch"
 install -d "$libdir" "$stage/usr/bin"
 for f in libvstbridge-vst2.so libvstbridge-vst3.so libvstbridge-clap.so \
          libvstbridge-chainloader-vst2.so libvstbridge-chainloader-vst3.so libvstbridge-chainloader-clap.so \
-         vstbridge-host-unixlib.so vstbridge-host-32-unixlib.so; do
+         vstbridge-host-unixlib.so vstbridge-host-32-unixlib.so vstbridge-host-arm64-unixlib.so; do
     install -m 0644 "$from/$f" "$libdir/$f"
 done
-# vstbridge-host-32.exe is the host for 32-bit x86 plugins (i686, run through WoW64 with FEX)
-for f in vstbridge-host.exe vstbridge-host-32.exe; do
+# vstbridge-host-32.exe is the host for 32-bit x86 plugins (i686, run through WoW64 with FEX),
+# and vstbridge-host-arm64.exe the one for pure ARM64 plugins, which the ARM64EC host can't load
+for f in vstbridge-host.exe vstbridge-host-32.exe vstbridge-host-arm64.exe; do
     install -m 0755 "$from/$f" "$libdir/$f"
 done
 install -m 0755 "$from/vstbridgectl" "$from/vstbridgectl-gtk" "$stage/usr/bin/"
