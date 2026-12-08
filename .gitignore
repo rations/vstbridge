@@ -15,3 +15,6 @@ tmp*/
 vst3bridge/
 
 /CLAUDE.md
+
+# vstbridgectl fetches its header-only dependencies here (make deps)
+vstbridge/tools/vstbridgectl/deps/
