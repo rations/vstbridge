@@ -335,10 +335,12 @@ static void popup_path_menu(GtkListBox* list, const GdkEvent* event) {
     }
 }
 
-// Right click on a row selects it and offers to copy its path
+// Right click on a row selects it and offers to copy its path. This reads the
+// event instead of calling gdk_event_triggers_context_menu(), which would make
+// libgdk-3 a direct dependency of the release binary.
 static gboolean on_path_list_button_press(GtkWidget* widget, GdkEventButton* event,
                                           gpointer) {
-    if (!gdk_event_triggers_context_menu(reinterpret_cast<GdkEvent*>(event)))
+    if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_SECONDARY)
         return FALSE;
     GtkListBox* list = GTK_LIST_BOX(widget);
     GtkListBoxRow* row = gtk_list_box_get_row_at_y(list, static_cast<gint>(event->y));
