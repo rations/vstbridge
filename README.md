@@ -107,7 +107,7 @@ Add the folders on your system that contain Windows VST2, VST3, or CLAP plugin f
 - `~/.wine/drive_c/Program Files/Common Files/VST3` — VST3 plugins
 - `~/.wine/drive_c/Program Files/Common Files/CLAP` — CLAP plugins
 
-Click **+ Add Directory** to open a folder browser. Hidden directories such as `.wine` are visible in the browser, and its location field is shown, so you can also type or paste a path there. Or type or paste a path into the field above the list and press Enter or **Add**. That field takes `~/...` paths, `file://` links copied from a file manager, and several paths on separate lines. To copy a path out of the list, right click it and choose **Copy Path**, or select it and press Ctrl+C. The Blacklist tab works the same way. Add as many directories as needed, then move to the Sync tab.
+Click **+ Add Directory** to open a folder browser. Hidden directories such as `.wine` are visible in the browser, and it opens in the folder typed in the field above the list. Or type or paste a path into the field above the list and press Enter or **Add**. That field takes `~/...` paths, `file://` links copied from a file manager, and several paths on separate lines. To copy a path out of the list, right click it and choose **Copy Path**, or select it and press Ctrl+C. The Blacklist tab works the same way. Add as many directories as needed, then move to the Sync tab.
 
 ### Sync tab
 

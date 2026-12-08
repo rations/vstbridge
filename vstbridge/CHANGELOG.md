@@ -26,7 +26,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   They are checked the same way `vstbridgectl add` and `vstbridgectl blacklist
   add` check them, and nothing is added if one of them is wrong. Right click a
   path in the list and choose Copy Path, or select it and press Ctrl+C, to copy
-  it. The folder and file browsers now open with their location field shown.
+  it. The folder and file browsers open in the folder typed in that field.
 
 ### Fixed
 

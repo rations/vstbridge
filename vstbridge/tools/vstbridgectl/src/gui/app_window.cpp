@@ -402,28 +402,11 @@ static void fill_path_list(GtkWidget* list, const std::set<fs::path>& paths) {
     gtk_widget_show_all(list);
 }
 
-// The file chooser's text field for typing or pasting a location is normally
-// only shown after pressing Ctrl+L. Show it right away. GTK fills it in with
-// the folder the dialog shows, and if it's already shown (the user's GTK
-// settings can ask for that), this only focuses it.
-static void on_chooser_map(GtkWidget* dlg, gpointer) {
-    std::function<GtkWidget*(GtkWidget*)> find_chooser_widget =
-        [&](GtkWidget* w) -> GtkWidget* {
-        if (GTK_IS_FILE_CHOOSER_WIDGET(w)) return w;
-        if (!GTK_IS_CONTAINER(w)) return nullptr;
-        GtkWidget* found = nullptr;
-        GList* kids = gtk_container_get_children(GTK_CONTAINER(w));
-        for (GList* l = kids; l && !found; l = l->next)
-            found = find_chooser_widget(GTK_WIDGET(l->data));
-        g_list_free(kids);
-        return found;
-    };
-    if (GtkWidget* chooser = find_chooser_widget(dlg))
-        g_signal_emit_by_name(chooser, "location-toggle-popup");
-}
-
-// A file chooser dialog with the location field shown, opened in `start` if
-// that's an existing directory
+// A file chooser dialog, opened in `start` if that's an existing directory.
+// GTK's own location field (Ctrl+L, or typing "/") is left to the user's GTK
+// settings: forced open in a folder chooser it greys out the accept button
+// for the "/tmp/" GTK completes to. The path field above each list is the
+// place for typing and pasting paths.
 static GtkWidget* new_path_chooser(AppWindow* win, const char* title,
                                    GtkFileChooserAction action, const char* accept_label,
                                    const std::string& start) {
@@ -439,7 +422,6 @@ static GtkWidget* new_path_chooser(AppWindow* win, const char* title,
         if (dir.is_absolute() && fs::is_directory(dir, ec))
             gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), dir.c_str());
     }
-    g_signal_connect(dlg, "map", G_CALLBACK(on_chooser_map), nullptr);
     return dlg;
 }
 
