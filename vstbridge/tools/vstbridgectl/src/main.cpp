@@ -33,24 +33,6 @@ namespace fs = std::filesystem;
 
 // ─── Path validators ───────────────────────────────────────────────────────────
 
-// Verify a path exists (file or directory)
-static std::string validate_path_exists(const std::string& s) {
-    fs::path p(s);
-    if (!fs::exists(p))
-        return "File or directory could not be found.";
-    return {};
-}
-
-// Verify a path is an existing directory
-static std::string validate_directory(const std::string& s) {
-    fs::path p(s);
-    if (!fs::exists(p))
-        return "Directory could not be found.";
-    if (!fs::is_directory(p))
-        return "Path is not a directory.";
-    return {};
-}
-
 // Validate that a path is in a known set, trying various normalisations.
 // Returns the canonical path from the set, or throws on failure.
 static fs::path validate_path_from_set(const std::string& s,
@@ -119,7 +101,7 @@ int main(int argc, char** argv) {
     add_cmd->add_option("path", add_path_str,
                         "Path to a directory containing Windows VST2, VST3, or CLAP plugins")
         ->required()
-        ->check([](const std::string& s) { return validate_directory(s); });
+        ->check([](const std::string& s) { return check_directory(fs::path(s)); });
 
     // ── rm ───────────────────────────────────────────────────────────────────
     auto* rm_cmd = app.add_subcommand("rm", "Remove a plugin install location");
@@ -161,7 +143,7 @@ int main(int argc, char** argv) {
 
     set_cmd->add_option("--path", set_path_str,
                         "Path to the directory containing 'libvstbridge-chainloader-{clap,vst2,vst3}.so'")
-        ->check([](const std::string& s) { return validate_directory(s); });
+        ->check([](const std::string& s) { return check_directory(fs::path(s)); });
     set_cmd->add_flag("--path-auto", set_path_auto, "Automatically locate vstbridge's files");
     set_cmd->add_option("--vst2-location", vst2_location_str, "Where to set up VST2 plugins")
         ->check(CLI::IsMember({"centralized", "inline"}));
@@ -176,7 +158,7 @@ int main(int argc, char** argv) {
     std::string bl_add_path_str;
     bl_add_cmd->add_option("path", bl_add_path_str, "Path to a file or a directory")
         ->required()
-        ->check([](const std::string& s) { return validate_path_exists(s); });
+        ->check([](const std::string& s) { return check_path_exists(fs::path(s)); });
 
     auto* bl_rm_cmd = bl_cmd->add_subcommand("rm", "Remove a path from the blacklist");
     std::string bl_rm_path_str;

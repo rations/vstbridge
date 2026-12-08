@@ -27,6 +27,7 @@ struct AppWindow {
     GtkWidget* window = nullptr;
 
     // Tab: Directories
+    GtkWidget* dir_entry = nullptr;
     GtkWidget* dir_list = nullptr;
 
     // Tab: Sync
@@ -50,6 +51,7 @@ struct AppWindow {
     GtkWidget* settings_clap_loc_lbl = nullptr;
 
     // Tab: Blacklist
+    GtkWidget* bl_entry = nullptr;
     GtkWidget* bl_list = nullptr;
 
     // Tab: Plugins

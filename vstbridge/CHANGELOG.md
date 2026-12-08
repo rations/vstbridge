@@ -20,6 +20,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `TruePianos.dll`). `vstbridgectl status` now lists ARM64 plugins as ARM64
   instead of 64-bit, and shows the ARM64 host. The Pivuan packages include the
   new host. Thanks to @linux-leo.
+- `vstbridgectl-gtk`: paths can now be typed, pasted and copied. The Directories
+  and Blacklist tabs have a field above the list for typing or pasting a path,
+  a `file://` link from a file manager, or several paths on separate lines.
+  They are checked the same way `vstbridgectl add` and `vstbridgectl blacklist
+  add` check them, and nothing is added if one of them is wrong. Right click a
+  path in the list and choose Copy Path, or select it and press Ctrl+C, to copy
+  it. The folder and file browsers now open with their location field shown.
 
 ### Fixed
 

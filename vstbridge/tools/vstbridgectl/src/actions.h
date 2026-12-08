@@ -45,6 +45,11 @@ struct SyncOptions {
 // The path to store for `add` and `blacklist add`: absolute, with symlinks
 // resolved
 fs::path resolve_added_path(const fs::path& path);
+// The checks `add`, `set --path` and `blacklist add` make before
+// `resolve_added_path()`. They return an error message, or an empty string if
+// the path is fine.
+std::string check_path_exists(const fs::path& path);
+std::string check_directory(const fs::path& path);
 void add_directory(Config& config, fs::path path);
 // Remove a plugin location and ask on the terminal whether to delete the
 // leftover .so files in it

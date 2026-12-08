@@ -39,6 +39,22 @@ fs::path resolve_added_path(const fs::path& path) {
     return ec ? path : canonical;
 }
 
+std::string check_path_exists(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::exists(path, ec))
+        return "File or directory could not be found.";
+    return {};
+}
+
+std::string check_directory(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::exists(path, ec))
+        return "Directory could not be found.";
+    if (!fs::is_directory(path, ec))
+        return "Path is not a directory.";
+    return {};
+}
+
 void add_directory(Config& config, fs::path path) {
     config.plugin_dirs.insert(std::move(path));
     config.write();

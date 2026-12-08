@@ -26,6 +26,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <variant>
+#include <vector>
 
 #include "../actions.h"
 #include "../actions/blacklist.h"
@@ -228,46 +230,236 @@ static GtkWidget* wrap_in_scroll(GtkWidget* child) {
     return scroll;
 }
 
+// ─── Typed and pasted paths ───────────────────────────────────────────────────
+
+// Turn text typed or pasted into a path entry into paths: one per line, with
+// surrounding whitespace and quotes removed, `file://` URIs (what file
+// managers put on the clipboard) converted, and a leading `~` expanded.
+// Relative paths are refused, since there's no working directory that would
+// make sense for them in the GUI. Every path is checked with `check`, the
+// same check the CLI makes. Returns the paths, or an error message for the
+// first one that's no good.
+static std::variant<std::vector<fs::path>, std::string> parse_entered_paths(
+    const std::string& text,
+    std::string (*check)(const fs::path&)) {
+    std::vector<fs::path> paths;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const auto first = line.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) continue;
+        line = line.substr(first, line.find_last_not_of(" \t\r\n") - first + 1);
+        if (line.size() >= 2 && (line.front() == '\'' || line.front() == '"') &&
+            line.back() == line.front())
+            line = line.substr(1, line.size() - 2);
+
+        std::string path_str = line;
+        if (line.rfind("file://", 0) == 0) {
+            GError* err = nullptr;
+            gchar* filename = g_filename_from_uri(line.c_str(), nullptr, &err);
+            if (!filename) {
+                std::string msg = "'" + line + "' is not a valid file URI";
+                if (err) {
+                    msg += ": " + std::string(err->message);
+                    g_error_free(err);
+                }
+                return msg;
+            }
+            path_str = filename;
+            g_free(filename);
+        } else if (line == "~" || line.rfind("~/", 0) == 0) {
+            path_str = std::string(g_get_home_dir()) + line.substr(1);
+        }
+
+        fs::path path(path_str);
+        if (!path.is_absolute())
+            return "'" + line + "' is not an absolute path. Paths start with / or ~/.";
+        if (std::string err = check(path); !err.empty())
+            return "'" + path.string() + "': " + err;
+        paths.push_back(path.lexically_normal());
+    }
+    return paths;
+}
+
+// The stored path of a row in the Directories or Blacklist list. It's kept on
+// the row itself, so that what the label shows doesn't matter.
+static const char* row_path(GtkListBoxRow* row) {
+    return static_cast<const char*>(g_object_get_data(G_OBJECT(row), "vstbridge-path"));
+}
+
+static void copy_to_clipboard(GtkWidget* widget, const char* text) {
+    GtkClipboard* clipboard =
+        gtk_widget_get_clipboard(widget, GDK_SELECTION_CLIPBOARD);
+    gtk_clipboard_set_text(clipboard, text, -1);
+}
+
+static void copy_selected_path(GtkListBox* list) {
+    GtkListBoxRow* row = gtk_list_box_get_selected_row(list);
+    if (row && row_path(row))
+        copy_to_clipboard(GTK_WIDGET(list), row_path(row));
+}
+
+static void on_copy_path_activate(GtkMenuItem*, gpointer data) {
+    copy_selected_path(GTK_LIST_BOX(data));
+}
+
+static void popup_path_menu(GtkListBox* list, const GdkEvent* event) {
+    GtkWidget* menu = gtk_menu_new();
+    GtkWidget* item = gtk_menu_item_new_with_mnemonic("_Copy Path");
+    g_signal_connect(item, "activate", G_CALLBACK(on_copy_path_activate), list);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    gtk_widget_show_all(menu);
+    // The menu is destroyed when the list is, or replaced by the next one
+    gtk_menu_attach_to_widget(GTK_MENU(menu), GTK_WIDGET(list),
+                              [](GtkWidget* attached_menu, GtkMenu*) {
+                                  (void)attached_menu;
+                              });
+    g_signal_connect(menu, "deactivate",
+                     G_CALLBACK(+[](GtkMenuShell* shell, gpointer) {
+                         g_idle_add(
+                             +[](gpointer m) -> gboolean {
+                                 gtk_widget_destroy(GTK_WIDGET(m));
+                                 return G_SOURCE_REMOVE;
+                             },
+                             shell);
+                     }),
+                     nullptr);
+    if (event) {
+        gtk_menu_popup_at_pointer(GTK_MENU(menu), event);
+    } else {
+        GtkListBoxRow* row = gtk_list_box_get_selected_row(list);
+        gtk_menu_popup_at_widget(GTK_MENU(menu),
+                                 row ? GTK_WIDGET(row) : GTK_WIDGET(list),
+                                 GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST,
+                                 nullptr);
+    }
+}
+
+// Right click on a row selects it and offers to copy its path
+static gboolean on_path_list_button_press(GtkWidget* widget, GdkEventButton* event,
+                                          gpointer) {
+    if (!gdk_event_triggers_context_menu(reinterpret_cast<GdkEvent*>(event)))
+        return FALSE;
+    GtkListBox* list = GTK_LIST_BOX(widget);
+    GtkListBoxRow* row = gtk_list_box_get_row_at_y(list, static_cast<gint>(event->y));
+    if (!row) return FALSE;
+    gtk_list_box_select_row(list, row);
+    gtk_widget_grab_focus(GTK_WIDGET(row));
+    popup_path_menu(list, reinterpret_cast<GdkEvent*>(event));
+    return TRUE;
+}
+
+// The Menu key and Shift+F10. GTK sends these to the focused row.
+static gboolean on_path_row_popup_menu(GtkWidget* row, gpointer) {
+    GtkWidget* list = gtk_widget_get_parent(row);
+    if (!GTK_IS_LIST_BOX(list)) return FALSE;
+    gtk_list_box_select_row(GTK_LIST_BOX(list), GTK_LIST_BOX_ROW(row));
+    popup_path_menu(GTK_LIST_BOX(list), nullptr);
+    return TRUE;
+}
+
+// Ctrl+C copies the selected row's path
+static gboolean on_path_list_key_press(GtkWidget* widget, GdkEventKey* event, gpointer) {
+    if ((event->state & gtk_accelerator_get_default_mod_mask()) == GDK_CONTROL_MASK &&
+        (event->keyval == GDK_KEY_c || event->keyval == GDK_KEY_C ||
+         event->keyval == GDK_KEY_Insert)) {
+        copy_selected_path(GTK_LIST_BOX(widget));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static GtkWidget* make_path_list() {
+    GtkWidget* list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_SINGLE);
+    g_signal_connect(list, "button-press-event", G_CALLBACK(on_path_list_button_press),
+                     nullptr);
+    g_signal_connect(list, "key-press-event", G_CALLBACK(on_path_list_key_press), nullptr);
+    return list;
+}
+
+static void fill_path_list(GtkWidget* list, const std::set<fs::path>& paths) {
+    GList* kids = gtk_container_get_children(GTK_CONTAINER(list));
+    for (GList* l = kids; l; l = l->next)
+        gtk_widget_destroy(GTK_WIDGET(l->data));
+    g_list_free(kids);
+
+    for (const auto& path : paths) {
+        GtkWidget* lbl = gtk_label_new(path.c_str());
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        gtk_widget_set_margin_start(lbl, 8);
+        gtk_widget_set_margin_end(lbl, 8);
+        gtk_widget_set_margin_top(lbl, 5);
+        gtk_widget_set_margin_bottom(lbl, 5);
+        GtkWidget* row = gtk_list_box_row_new();
+        g_object_set_data_full(G_OBJECT(row), "vstbridge-path", g_strdup(path.c_str()),
+                               g_free);
+        gtk_widget_set_tooltip_text(row, "Right click or Ctrl+C to copy the path");
+        g_signal_connect(row, "popup-menu", G_CALLBACK(on_path_row_popup_menu), nullptr);
+        gtk_container_add(GTK_CONTAINER(row), lbl);
+        gtk_list_box_insert(GTK_LIST_BOX(list), row, -1);
+    }
+    gtk_widget_show_all(list);
+}
+
+// The file chooser's text field for typing or pasting a location is normally
+// only shown after pressing Ctrl+L. Show it right away. GTK fills it in with
+// the folder the dialog shows, and if it's already shown (the user's GTK
+// settings can ask for that), this only focuses it.
+static void on_chooser_map(GtkWidget* dlg, gpointer) {
+    std::function<GtkWidget*(GtkWidget*)> find_chooser_widget =
+        [&](GtkWidget* w) -> GtkWidget* {
+        if (GTK_IS_FILE_CHOOSER_WIDGET(w)) return w;
+        if (!GTK_IS_CONTAINER(w)) return nullptr;
+        GtkWidget* found = nullptr;
+        GList* kids = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList* l = kids; l && !found; l = l->next)
+            found = find_chooser_widget(GTK_WIDGET(l->data));
+        g_list_free(kids);
+        return found;
+    };
+    if (GtkWidget* chooser = find_chooser_widget(dlg))
+        g_signal_emit_by_name(chooser, "location-toggle-popup");
+}
+
+// A file chooser dialog with the location field shown, opened in `start` if
+// that's an existing directory
+static GtkWidget* new_path_chooser(AppWindow* win, const char* title,
+                                   GtkFileChooserAction action, const char* accept_label,
+                                   const std::string& start) {
+    GtkWidget* dlg = gtk_file_chooser_dialog_new(
+        title, GTK_WINDOW(win->window), action,
+        "_Cancel", GTK_RESPONSE_CANCEL,
+        accept_label, GTK_RESPONSE_ACCEPT, nullptr);
+    gtk_file_chooser_set_show_hidden(GTK_FILE_CHOOSER(dlg), TRUE);
+    if (!start.empty()) {
+        std::error_code ec;
+        fs::path dir(start);
+        if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
+        if (dir.is_absolute() && fs::is_directory(dir, ec))
+            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), dir.c_str());
+    }
+    g_signal_connect(dlg, "map", G_CALLBACK(on_chooser_map), nullptr);
+    return dlg;
+}
+
+// The first path in a path entry, for opening a file chooser there
+static std::string entry_start_path(GtkWidget* entry) {
+    const std::string text = gtk_entry_get_text(GTK_ENTRY(entry));
+    auto parsed = parse_entered_paths(text, [](const fs::path&) { return std::string(); });
+    if (auto* paths = std::get_if<std::vector<fs::path>>(&parsed); paths && !paths->empty())
+        return paths->front().string();
+    return {};
+}
+
 // ─── List refresh ─────────────────────────────────────────────────────────────
 
 void AppWindow::refresh_dir_list() {
-    GList* kids = gtk_container_get_children(GTK_CONTAINER(dir_list));
-    for (GList* l = kids; l; l = l->next)
-        gtk_widget_destroy(GTK_WIDGET(l->data));
-    g_list_free(kids);
-
-    for (const auto& dir : config.plugin_dirs) {
-        GtkWidget* lbl = gtk_label_new(dir.c_str());
-        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-        gtk_widget_set_margin_start(lbl, 8);
-        gtk_widget_set_margin_end(lbl, 8);
-        gtk_widget_set_margin_top(lbl, 5);
-        gtk_widget_set_margin_bottom(lbl, 5);
-        GtkWidget* row = gtk_list_box_row_new();
-        gtk_container_add(GTK_CONTAINER(row), lbl);
-        gtk_list_box_insert(GTK_LIST_BOX(dir_list), row, -1);
-    }
-    gtk_widget_show_all(dir_list);
+    fill_path_list(dir_list, config.plugin_dirs);
 }
 
 void AppWindow::refresh_bl_list() {
-    GList* kids = gtk_container_get_children(GTK_CONTAINER(bl_list));
-    for (GList* l = kids; l; l = l->next)
-        gtk_widget_destroy(GTK_WIDGET(l->data));
-    g_list_free(kids);
-
-    for (const auto& p : config.blacklist) {
-        GtkWidget* lbl = gtk_label_new(p.c_str());
-        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-        gtk_widget_set_margin_start(lbl, 8);
-        gtk_widget_set_margin_end(lbl, 8);
-        gtk_widget_set_margin_top(lbl, 5);
-        gtk_widget_set_margin_bottom(lbl, 5);
-        GtkWidget* row = gtk_list_box_row_new();
-        gtk_container_add(GTK_CONTAINER(row), lbl);
-        gtk_list_box_insert(GTK_LIST_BOX(bl_list), row, -1);
-    }
-    gtk_widget_show_all(bl_list);
+    fill_path_list(bl_list, config.blacklist);
 }
 
 void AppWindow::refresh_settings() {
@@ -290,12 +482,9 @@ void AppWindow::refresh_settings() {
 static void on_dir_add(GtkButton*, gpointer data) {
     auto* win = static_cast<AppWindow*>(data);
     if (refuse_while_busy(win)) return;
-    GtkWidget* dlg = gtk_file_chooser_dialog_new(
-        "Select VST2, VST3 or CLAP Plugin Directory", GTK_WINDOW(win->window),
-        GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-        "_Cancel", GTK_RESPONSE_CANCEL,
-        "_Add", GTK_RESPONSE_ACCEPT, nullptr);
-    gtk_file_chooser_set_show_hidden(GTK_FILE_CHOOSER(dlg), TRUE);
+    GtkWidget* dlg = new_path_chooser(win, "Select VST2, VST3 or CLAP Plugin Directory",
+                                      GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Add",
+                                      entry_start_path(win->dir_entry));
     if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         char* path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
         try {
@@ -314,9 +503,8 @@ static void on_dir_rm(GtkButton*, gpointer data) {
     auto* win = static_cast<AppWindow*>(data);
     if (refuse_while_busy(win)) return;
     GtkListBoxRow* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(win->dir_list));
-    if (!row) return;
-    GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(row));
-    fs::path path(gtk_label_get_text(GTK_LABEL(lbl)));
+    if (!row || !row_path(row)) return;
+    fs::path path(row_path(row));
     try {
         forget_directory(win->config, path);
         win->config = Config::read();
@@ -378,12 +566,9 @@ static void on_status_refresh(GtkButton*, gpointer data) {
 
 static void on_settings_browse(GtkButton*, gpointer data) {
     auto* win = static_cast<AppWindow*>(data);
-    GtkWidget* dlg = gtk_file_chooser_dialog_new(
-        "Select vstbridge Directory", GTK_WINDOW(win->window),
-        GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-        "_Cancel", GTK_RESPONSE_CANCEL,
-        "_Select", GTK_RESPONSE_ACCEPT, nullptr);
-    gtk_file_chooser_set_show_hidden(GTK_FILE_CHOOSER(dlg), TRUE);
+    GtkWidget* dlg = new_path_chooser(win, "Select vstbridge Directory",
+                                      GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Select",
+                                      entry_start_path(win->settings_path_entry));
     if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         char* path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
         gtk_entry_set_text(GTK_ENTRY(win->settings_path_entry), path);
@@ -434,13 +619,11 @@ static void on_settings_apply(GtkButton*, gpointer data) {
 
 static void add_blacklist_entry(AppWindow* win, GtkFileChooserAction action) {
     if (refuse_while_busy(win)) return;
-    GtkWidget* dlg = gtk_file_chooser_dialog_new(
+    GtkWidget* dlg = new_path_chooser(
+        win,
         action == GTK_FILE_CHOOSER_ACTION_OPEN ? "Select File to Blacklist"
                                                : "Select Folder to Blacklist",
-        GTK_WINDOW(win->window), action,
-        "_Cancel", GTK_RESPONSE_CANCEL,
-        "_Add", GTK_RESPONSE_ACCEPT, nullptr);
-    gtk_file_chooser_set_show_hidden(GTK_FILE_CHOOSER(dlg), TRUE);
+        action, "_Add", entry_start_path(win->bl_entry));
     if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         char* path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
         try {
@@ -467,9 +650,8 @@ static void on_bl_rm(GtkButton*, gpointer data) {
     auto* win = static_cast<AppWindow*>(data);
     if (refuse_while_busy(win)) return;
     GtkListBoxRow* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(win->bl_list));
-    if (!row) return;
-    GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(row));
-    fs::path path(gtk_label_get_text(GTK_LABEL(lbl)));
+    if (!row || !row_path(row)) return;
+    fs::path path(row_path(row));
     try {
         blacklist::remove_path(win->config, path);
         win->config = Config::read();
@@ -499,6 +681,76 @@ static void on_bl_clear(GtkButton*, gpointer data) {
     }
 }
 
+// Add the paths typed or pasted into a Directories or Blacklist entry. Nothing
+// is added unless every path is fine, so a typo can be fixed and added again.
+static void add_entered_paths(AppWindow* win, GtkWidget* entry, bool directories) {
+    if (refuse_while_busy(win)) return;
+    const std::string text = gtk_entry_get_text(GTK_ENTRY(entry));
+    auto parsed =
+        parse_entered_paths(text, directories ? check_directory : check_path_exists);
+    if (auto* err = std::get_if<std::string>(&parsed)) {
+        show_error(win->window, *err);
+        return;
+    }
+    const auto& paths = std::get<std::vector<fs::path>>(parsed);
+    if (paths.empty()) {
+        gtk_widget_grab_focus(entry);
+        return;
+    }
+
+    try {
+        for (const auto& path : paths) {
+            if (directories)
+                add_directory(win->config, resolve_added_path(path));
+            else
+                blacklist::add_path(win->config, resolve_added_path(path));
+        }
+    } catch (const std::exception& e) {
+        show_error(win->window, e.what());
+    }
+    try {
+        win->config = Config::read();
+    } catch (const std::exception& e) {
+        show_error(win->window, e.what());
+        return;
+    }
+    if (directories)
+        win->refresh_dir_list();
+    else
+        win->refresh_bl_list();
+    gtk_entry_set_text(GTK_ENTRY(entry), "");
+}
+
+static void on_dir_entry_add(GtkWidget*, gpointer data) {
+    auto* win = static_cast<AppWindow*>(data);
+    add_entered_paths(win, win->dir_entry, true);
+}
+
+static void on_bl_entry_add(GtkWidget*, gpointer data) {
+    auto* win = static_cast<AppWindow*>(data);
+    add_entered_paths(win, win->bl_entry, false);
+}
+
+// A row with a text field for typing or pasting paths and an Add button
+static GtkWidget* make_path_entry_row(GtkWidget** entry_out, const char* placeholder,
+                                      GCallback on_add, AppWindow* win) {
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_margin_bottom(row, 6);
+    GtkWidget* entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), placeholder);
+    gtk_widget_set_tooltip_text(
+        entry,
+        "Type or paste a path, a file:// link or several paths on separate lines, "
+        "then press Enter");
+    g_signal_connect(entry, "activate", on_add, win);
+    gtk_box_pack_start(GTK_BOX(row), entry, TRUE, TRUE, 0);
+    GtkWidget* add_btn = gtk_button_new_with_label("Add");
+    g_signal_connect(add_btn, "clicked", on_add, win);
+    gtk_box_pack_start(GTK_BOX(row), add_btn, FALSE, FALSE, 0);
+    *entry_out = entry;
+    return row;
+}
+
 // ─── Tab builders ─────────────────────────────────────────────────────────────
 
 GtkWidget* AppWindow::build_directories_tab() {
@@ -514,8 +766,12 @@ GtkWidget* AppWindow::build_directories_tab() {
     gtk_widget_set_margin_bottom(hint, 6);
     gtk_box_pack_start(GTK_BOX(box), hint, FALSE, FALSE, 0);
 
-    dir_list = gtk_list_box_new();
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(dir_list), GTK_SELECTION_SINGLE);
+    gtk_box_pack_start(GTK_BOX(box),
+                       make_path_entry_row(&dir_entry, "Type or paste a directory path",
+                                           G_CALLBACK(on_dir_entry_add), this),
+                       FALSE, FALSE, 0);
+
+    dir_list = make_path_list();
     gtk_box_pack_start(GTK_BOX(box), wrap_in_scroll(dir_list), TRUE, TRUE, 0);
 
     GtkWidget* btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -675,8 +931,12 @@ GtkWidget* AppWindow::build_blacklist_tab() {
     gtk_widget_set_margin_start(box, 8);
     gtk_widget_set_margin_end(box, 8);
 
-    bl_list = gtk_list_box_new();
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(bl_list), GTK_SELECTION_SINGLE);
+    gtk_box_pack_start(GTK_BOX(box),
+                       make_path_entry_row(&bl_entry, "Type or paste a file or folder path",
+                                           G_CALLBACK(on_bl_entry_add), this),
+                       FALSE, FALSE, 0);
+
+    bl_list = make_path_list();
     gtk_box_pack_start(GTK_BOX(box), wrap_in_scroll(bl_list), TRUE, TRUE, 0);
 
     GtkWidget* btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
