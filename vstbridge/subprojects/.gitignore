@@ -1,6 +1,7 @@
 /*/*
 
 # The above pattern doesn't match submodules
+/ara_api
 /asio
 /bitsery
 /clap
@@ -10,6 +11,8 @@
 /vst3
 
 # And we obviously don't want to ignore our overlays
+!/packagefiles/ara_api
+!/packagefiles/ara_api-call.patch
 !/packagefiles/asio
 !/packagefiles/bitsery
 !/packagefiles/clap

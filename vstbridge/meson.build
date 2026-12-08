@@ -131,7 +131,14 @@ wine_compiler_options = [
 #       reasons, but MSVC++ does. We need to force this same alignment to be
 #       ABI-compatible with 32-bit binaries created with MSVC++ on Windows.
 wine_32bit_compiler_options = wine_compiler_options + ['-m32', '-malign-double']
-wine_64bit_compiler_options = wine_compiler_options + ['-m64']
+wine_64bit_compiler_options = wine_compiler_options + [
+  '-m64',
+  # The 64-bit Winelib host is a Linux program that calls the Windows plugin's
+  # ARA functions and hands it ARA host functions, so those need the Windows x64
+  # calling convention. ARA plugins are 64-bit only, so the 32-bit hosts don't
+  # use ARA. See `subprojects/packagefiles/ara_api-call.patch`.
+  '-DARA_CALL=__attribute__((ms_abi))',
+]
 
 
 # Enable addition assertions on the STL containers during debug builds. Meson
@@ -380,6 +387,9 @@ endif
 # dependencies from a (CMake) subproject
 if with_vst3
   subdir('src/common/vst3')
+
+  # Celemony's ARA API headers, for bridging ARA2 through VST3
+  ara_api_dep = dependency('ara_api', version : '>=2.3.0')
 endif
 
 #

@@ -21,6 +21,7 @@ if with_64bit_host
   endif
   if with_vst3
     host_64bit_deps += [
+      ara_api_dep,
       vst3_sdk_hosting_wine_64bit_dep,
       wine_shell32_dep,
       wine_uuid_dep,
@@ -49,6 +50,7 @@ if with_bitbridge
   endif
   if with_vst3
     host_32bit_deps += [
+      ara_api_dep,
       vst3_sdk_hosting_wine_32bit_dep,
       wine_shell32_dep,
       wine_uuid_dep,
@@ -178,7 +180,7 @@ if with_pe_host
     host_pe_deps += [clap_dep]
   endif
   if with_vst3
-    host_pe_deps += [vst3_sdk_hosting_pe_dep]
+    host_pe_deps += [ara_api_dep, vst3_sdk_hosting_pe_dep]
   endif
 
   host_pe_sources = host_sources + files(

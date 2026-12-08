@@ -46,6 +46,7 @@ if with_vst3
     threads_dep,
     tomlplusplus_dep,
     vst3_sdk_native_dep,
+    ara_api_dep,
   ]
 endif
 

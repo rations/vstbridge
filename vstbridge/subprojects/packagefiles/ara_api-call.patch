@@ -1,0 +1,20 @@
+The Winelib plugin host is compiled for Linux but calls, and is called by, the
+Windows plugin's ARA functions. It needs those function pointers to use the
+Windows x64 calling convention, so let the build define ARA_CALL.
+
+--- a/ARAInterface.h
++++ b/ARAInterface.h
+@@ -109,11 +109,13 @@
+ #endif
+ 
+ // Override any custom calling conventions, enforce the C standard calling convention.
++#if !defined(ARA_CALL)
+ #if defined(_MSC_VER)
+     #define ARA_CALL __cdecl
+ #else
+     #define ARA_CALL
+ #endif
++#endif
+ 
+ 
+ /***************************************************************************************************/
