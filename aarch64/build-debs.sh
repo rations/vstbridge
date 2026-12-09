@@ -53,7 +53,11 @@ die() {
 
 arch="$(dpkg --print-architecture)"
 multiarch="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
-wine_fex_version="${WINE_VERSION}+fex${FEX_VERSION}-pivuan${WINE_FEX_REVISION}"
+# Wine's version as Debian sorts it: a release candidate (12.0-rc1) becomes 12.0~rc1, which comes
+# before 12.0. As 12.0-rc1 it would sort after 12.0, and the final release would never be
+# installed as an upgrade. Wine's tag and URLs keep $WINE_VERSION.
+wine_deb_version="${WINE_VERSION/-rc/~rc}"
+wine_fex_version="${wine_deb_version}+fex${FEX_VERSION}-pivuan${WINE_FEX_REVISION}"
 mono_version="${WINE_MONO_VERSION}-pivuan${WINE_MONO_REVISION}"
 vstbridge_version="${vstbridge_upstream_version}-pivuan${VSTBRIDGE_REVISION}"
 maintainer="Pivuan <https://github.com/rations/pivuan>"
@@ -305,7 +309,7 @@ copyright "$stage" vstbridge "vstbridge (https://github.com/rations/vstbridge), 
 
 $(cat "$here/../vstbridge/COPYING")"
 
-depends="$(shlibs_depends "$stage"), wine-fex (>= ${WINE_VERSION})"
+depends="$(shlibs_depends "$stage"), wine-fex (>= ${wine_deb_version})"
 TRIGGERS="activate-noawait ldconfig" \
 SECTION=sound build_deb "$stage" vstbridge "$vstbridge_version" "$arch" "$depends" \
     "Windows VST2, VST3 and CLAP plugins in Linux audio programs" \
