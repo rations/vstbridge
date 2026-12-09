@@ -67,7 +67,7 @@ To use a plugin without ARA, tick **Disable ARA** for it in vstbridgectl's Plugi
 
 ## Requirements
 
-- Wine Staging. This fork is tested with Wine Staging 11.20.
+- Wine Staging. This fork is tested with Wine Staging 12.0-rc1.
 - Winetricks for DXVK
 - A 64-bit Linux DAW (REAPER, Ardour etc.)
 - GTK3 (for the vstbridgectl-gtk GUI only)
