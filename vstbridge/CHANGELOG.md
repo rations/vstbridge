@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.0.6] - 2026-12-09
 
 ### Added
 
@@ -49,6 +49,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - The plugin host no longer reads uninitialized memory when it checks the
   architecture of a truncated or unreadable `.dll` file. It now reports the
   file as not a valid `.dll`.
+
+### Changed
+
+- The aarch64 Wine build moved from Wine Staging 11.20 to Wine Staging 12.0-rc1
+  and from FEX-2609 to FEX-2612 (wine-fex 12.0~rc1+fex2612 pivuan1). Its
+  patches for iLok-protected plugins were updated for both. The package version
+  writes a release candidate as `12.0~rc1`, so the final 12.0 installs as an
+  upgrade.
 
 ## [0.0.5] - 2026-11-06
 
