@@ -13,15 +13,18 @@ SetThreadDebugContext and GetThreadDebugContext (vstbridge's FEX patch), from
 NtSetContextThread, NtContinue, NtContinueEx and NtGetContextThread. The emulator raises the
 breakpoints and fills the debug registers into the x64 exception context. This is for Pivuan's
 wine-fex, not for upstream: an upstream version would need an agreed emulator interface.
+
+Wine 12 checks the x64 context (and its XSTATE) in context_x64_to_arm() and returns an error for
+a bad one, so the debug registers are passed on only once that conversion succeeds.
 ---
- dlls/ntdll/signal_arm64ec.c | 43 +++++++++++++++++++++++++++++++++++--
- 1 file changed, 41 insertions(+), 2 deletions(-)
+ dlls/ntdll/signal_arm64ec.c | 45 ++++++++++++++++++++++++++++++++++---
+ 1 file changed, 42 insertions(+), 3 deletions(-)
 
 diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
-index 1a8174e7d71..847e9634f48 100644
+index bde0a4486a7..1b8bdd0bb87 100644
 --- a/dlls/ntdll/signal_arm64ec.c
 +++ b/dlls/ntdll/signal_arm64ec.c
-@@ -56,6 +56,9 @@ static void     (WINAPI *pResetToConsistentState)(EXCEPTION_RECORD*,CONTEXT*,ARM
+@@ -65,6 +65,9 @@ static void     (WINAPI *pResetToConsistentState)(EXCEPTION_RECORD*,CONTEXT*,ARM
  static NTSTATUS (WINAPI *pThreadInit)(void);
  static void     (WINAPI *pThreadTerm)(HANDLE,LONG);
  static void     (WINAPI *pUpdateProcessorInformation)(SYSTEM_CPU_INFORMATION*);
@@ -29,9 +32,9 @@ index 1a8174e7d71..847e9634f48 100644
 +static void     (WINAPI *pGetThreadDebugContext)(HANDLE,CONTEXT*);
 +static void     (WINAPI *pSetThreadDebugContext)(HANDLE,const CONTEXT*);
  
- static BOOLEAN emulated_processor_features[PROCESSOR_FEATURE_MAX];
- static BYTE KiUserExceptionDispatcher_orig[16]; /* to detect patching */
-@@ -214,6 +217,8 @@ NTSTATUS arm64ec_process_init( HMODULE module )
+ /* store full xstate before the config is fully initialized */
+ static BOOLEAN emulated_processor_features[PROCESSOR_FEATURE_MAX] = { [PF_AVX_INSTRUCTIONS_AVAILABLE] = TRUE };
+@@ -225,6 +228,8 @@ NTSTATUS arm64ec_process_init( HMODULE module )
      GET_PTR( ThreadInit );
      GET_PTR( ThreadTerm );
      GET_PTR( UpdateProcessorInformation );
@@ -40,7 +43,7 @@ index 1a8174e7d71..847e9634f48 100644
  #undef GET_PTR
  
      RtlGetCurrentPeb()->ChpeV2ProcessInfo = info;
-@@ -664,10 +669,37 @@ NTSTATUS SYSCALL_API NtAllocateVirtualMemoryEx( HANDLE process, PVOID *ret, SIZE
+@@ -676,12 +681,39 @@ NTSTATUS SYSCALL_API NtAllocateVirtualMemoryEx( HANDLE process, PVOID *ret, SIZE
      return status;
  }
  
@@ -73,42 +76,51 @@ index 1a8174e7d71..847e9634f48 100644
  NTSTATUS SYSCALL_API NtContinue( CONTEXT *context, BOOLEAN alertable )
  {
      ARM64_NT_CONTEXT arm_ctx;
+     NTSTATUS status;
  
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
 +    set_emulator_debug_context( GetCurrentThread(), context );
-     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
      return syscall_NtContinue( &arm_ctx, alertable );
  }
-@@ -676,6 +708,7 @@ NTSTATUS SYSCALL_API NtContinueEx( CONTEXT *context, KCONTINUE_ARGUMENT *args )
- {
-     ARM64_NT_CONTEXT arm_ctx;
  
+@@ -691,6 +723,7 @@ NTSTATUS SYSCALL_API NtContinueEx( CONTEXT *context, KCONTINUE_ARGUMENT *args )
+     NTSTATUS status;
+ 
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
 +    set_emulator_debug_context( GetCurrentThread(), context );
-     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
      return syscall_NtContinueEx( &arm_ctx, args );
  }
-@@ -719,10 +752,15 @@ NTSTATUS SYSCALL_API NtFreeVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_
+ 
+@@ -733,7 +766,8 @@ NTSTATUS SYSCALL_API NtFreeVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_
  
  NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
  {
 -    ARM64_NT_CONTEXT arm_ctx = { .ContextFlags = ctx_flags_x64_to_arm( context->ContextFlags ) };
 +    ULONG flags = context->ContextFlags;
 +    ARM64_NT_CONTEXT arm_ctx = { .ContextFlags = ctx_flags_x64_to_arm( flags ) };
-     NTSTATUS status = syscall_NtGetContextThread( handle, &arm_ctx );
+     NTSTATUS status;
  
--    if (!status) context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx );
+     if ((context->ContextFlags & CONTEXT_AMD64_XSTATE) == CONTEXT_AMD64_XSTATE)
+@@ -751,8 +785,12 @@ NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
+     }
+ 
+     status = syscall_NtGetContextThread( handle, &arm_ctx );
+-    if (!status) context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx,
+-                                     ctx_flags_arm_to_x64( arm_ctx.ContextFlags ) | (context->ContextFlags & CONTEXT_AMD64_XSTATE));
 +    if (!status)
 +    {
-+        context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx );
++        context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx,
++                            ctx_flags_arm_to_x64( arm_ctx.ContextFlags ) | (context->ContextFlags & CONTEXT_AMD64_XSTATE));
 +        get_emulator_debug_context( handle, context, flags );
 +    }
      return status;
  }
  
-@@ -835,6 +873,7 @@ NTSTATUS SYSCALL_API NtSetContextThread( HANDLE handle, const CONTEXT *context )
- {
-     ARM64_NT_CONTEXT arm_ctx;
+@@ -868,6 +906,7 @@ NTSTATUS SYSCALL_API NtSetContextThread( HANDLE handle, const CONTEXT *context )
+     NTSTATUS status;
  
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
 +    set_emulator_debug_context( handle, context );
-     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
      return syscall_NtSetContextThread( handle, &arm_ctx );
  }
+ 

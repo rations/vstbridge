@@ -17,20 +17,27 @@ the thread's breakpoints and raises #DB (TRAP_HWBKPT) on a hit, unless the resum
 it once. The exception context reports Dr0-Dr3, Dr6, Dr7 and RF as x86 Linux and Windows do,
 and single steps report Dr6 with BS. Code with no breakpoints compiles as before; pages with
 breakpoints bypass the disk cache. Data breakpoints aren't emulated.
+
+FEX-2611 added debug registers of its own (CPUState Dr/Dr7, checked when an instruction is
+decoded), but only WoW64 uses them: the ARM64EC part is disabled until Wine passes the registers
+on. This patch keeps its own per-thread breakpoints and leaves CPUState Dr/Dr7 at 0 on ARM64EC,
+because code compiled with the decode-time check would trap on every thread. The #DB a check
+raises reaches the guest through RaiseException, from the synchronous fault path as well as
+from a signal.
 ---
  FEXCore/Source/Interface/Context/Context.h    |   7 +
  FEXCore/Source/Interface/Core/Core.cpp        |  30 +++-
  .../Interface/Core/OpcodeDispatcher.cpp       |  43 +++++
  .../Source/Interface/Core/OpcodeDispatcher.h  |   1 +
  FEXCore/include/FEXCore/Core/Context.h        |   9 ++
- FEXCore/include/FEXCore/Core/CoreState.h      |   7 +
+ FEXCore/include/FEXCore/Core/CoreState.h      |   6 +
  Source/Windows/ARM64EC/BTInterface.h          |   3 +
  Source/Windows/ARM64EC/Module.cpp             | 153 ++++++++++++++++++
  Source/Windows/ARM64EC/libarm64ecfex.def      |   2 +
- 9 files changed, 254 insertions(+), 1 deletion(-)
+ 9 files changed, 253 insertions(+), 1 deletion(-)
 
 diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
-index ebceec145..8e44f21ee 100644
+index cce4d5113..e68a72890 100644
 --- a/FEXCore/Source/Interface/Context/Context.h
 +++ b/FEXCore/Source/Interface/Context/Context.h
 @@ -244,6 +244,9 @@ public:
@@ -43,7 +50,7 @@ index ebceec145..8e44f21ee 100644
    void MarkMonoDetected() override {
      MonoDetected = true;
    }
-@@ -512,6 +515,10 @@ private:
+@@ -504,6 +507,10 @@ private:
    fextl::unordered_map<uint64_t, CustomIRHandlerEntry> CustomIRHandlers;
    IntervalList<uint64_t> ForceTSOValidRanges; // The ranges for which ForceTSOInstructions has populated data
    fextl::set<uint64_t> ForceTSOInstructions;
@@ -55,7 +62,7 @@ index ebceec145..8e44f21ee 100644
    bool MonoDetected = false;
    std::atomic<uint64_t> MonoBackpatcherBlock;
 diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
-index 63280a42a..63b4bcf0a 100644
+index 1946dc946..cdd0c1c27 100644
 --- a/FEXCore/Source/Interface/Core/Core.cpp
 +++ b/FEXCore/Source/Interface/Core/Core.cpp
 @@ -641,6 +641,10 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
@@ -69,7 +76,7 @@ index 63280a42a..63b4bcf0a 100644
          if (Config.SMCChecks == FEXCore::Config::CONFIG_SMC_FULL || Block.ForceFullSMCDetection) {
            auto ExistingCodePtr = reinterpret_cast<uint8_t*>(Block.Entry + BlockInstructionsLength);
            auto InstAddressReg = Thread->OpDispatcher->_EntrypointOffset(GPRSize, InstAddress - GuestRIP);
-@@ -883,6 +887,13 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+@@ -889,6 +893,13 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
    {
      FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedDiskCacheLookupTime);
      Hit = DiskCache.Lookup(Thread, Region, GuestRIP, DiskCacheGuestCodeKey);
@@ -83,7 +90,7 @@ index 63280a42a..63b4bcf0a 100644
      if (Hit && !DiskCache.IsValidating()) {
        auto LoadedCode = Thread->CPUBackend->LoadCachedCode(Hit->HostCode);
        if (LoadedCode.BlockBegin) {
-@@ -991,7 +1002,8 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+@@ -997,7 +1008,8 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
  
    // Disk Cache
    if (!CodeCache.IsGeneratingCache) {
@@ -93,7 +100,7 @@ index 63280a42a..63b4bcf0a 100644
        std::span<const FEXCore::CPU::Relocation> Relocations;
        if (DebugData && DebugData->Relocations) {
          Relocations = *DebugData->Relocations;
-@@ -1154,6 +1166,22 @@ void ContextImpl::RemoveForceTSOInformation(uint64_t Address, uint64_t Size) {
+@@ -1160,6 +1172,22 @@ void ContextImpl::RemoveForceTSOInformation(uint64_t Address, uint64_t Size) {
    ForceTSOInstructions.erase(ForceTSOInstructions.lower_bound(Address), ForceTSOInstructions.upper_bound(Address + Size));
  }
  
@@ -117,11 +124,11 @@ index 63280a42a..63b4bcf0a 100644
    MonoBackpatcherBlock.store(BlockEntry, std::memory_order_relaxed);
  }
 diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
-index 8dc605ca7..145a75f40 100644
+index 356fc3bb1..8c9f21d5d 100644
 --- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
 +++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
-@@ -5161,6 +5161,49 @@ void OpDispatchBuilder::BreakOp(OpcodeArgs, FEXCore::IR::BreakDefinition BreakDe
-   }
+@@ -5301,6 +5301,49 @@ void OpDispatchBuilder::BreakpointOp(OpcodeArgs, uint32_t BP) {
+   BlockSetRIP = true;
  }
  
 +// x86 execute breakpoints: emitted before an instruction whose address is in the context's
@@ -168,25 +175,25 @@ index 8dc605ca7..145a75f40 100644
 +}
 +
  void OpDispatchBuilder::UnimplementedOp(OpcodeArgs) {
-   BreakOp(Op, FEXCore::IR::BreakDefinition {
-                 .ErrorRegister = 0,
+   BreakOp(Op,
+           FEXCore::IR::BreakDefinition {
 diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
-index 019028221..d99070e21 100644
+index d3e523d9b..50de7aa61 100644
 --- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
 +++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
-@@ -895,6 +895,7 @@ public:
-   void Insertq(OpcodeArgs);
+@@ -908,6 +908,7 @@ public:
  
-   void BreakOp(OpcodeArgs, FEXCore::IR::BreakDefinition BreakDefinition);
+   void BreakOp(OpcodeArgs, FEXCore::IR::BreakDefinition BreakDefinition, Ref RelocatedPC = nullptr);
+   void BreakpointOp(OpcodeArgs, uint32_t BP);
 +  void ExecuteBreakpointCheck(int64_t RIPOffset);
    void UnimplementedOp(OpcodeArgs);
    void PermissionRestrictedOp(OpcodeArgs);
  
 diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
-index 8aa448e2e..9f0f15a24 100644
+index 7e1d30770..f04e76bcd 100644
 --- a/FEXCore/include/FEXCore/Core/Context.h
 +++ b/FEXCore/include/FEXCore/Core/Context.h
-@@ -192,6 +192,15 @@ public:
+@@ -185,6 +185,15 @@ public:
  
    FEX_DEFAULT_VISIBILITY virtual void RemoveForceTSOInformation(uint64_t Address, uint64_t Size) = 0;
  
@@ -203,14 +210,13 @@ index 8aa448e2e..9f0f15a24 100644
  
    FEX_DEFAULT_VISIBILITY virtual void MarkMonoBackpatcherBlock(uint64_t BlockEntry) = 0;
 diff --git a/FEXCore/include/FEXCore/Core/CoreState.h b/FEXCore/include/FEXCore/Core/CoreState.h
-index 80514bfdc..1f250fbbe 100644
+index 7c02605f5..caf2f9d61 100644
 --- a/FEXCore/include/FEXCore/Core/CoreState.h
 +++ b/FEXCore/include/FEXCore/Core/CoreState.h
-@@ -248,6 +248,13 @@ struct alignas(64) CPUState {
+@@ -286,6 +286,12 @@ struct alignas(64) CPUState {
+   // Follows encoding of the TI bit in segment selector encoding.
    constexpr static uint32_t SEGMENT_ARRAY_INDEX_GDT = 0;
    constexpr static uint32_t SEGMENT_ARRAY_INDEX_LDT = 1;
-   Core::CPUState::gdt_segment private_gdt[32] {};
-+
 +  // x86 execute breakpoints (Dr0-Dr3 with R/W=00 enabled in Dr7): the address of each enabled
 +  // slot, or 0 when the slot is off. The JIT compares them before every instruction at an address
 +  // in the context's breakpoint set (Context::AddExecuteBreakpoint).
@@ -233,10 +239,10 @@ index d57603079..37831ecd6 100644
 +void STDMETHODCALLTYPE GetThreadDebugContext(HANDLE Thread, CONTEXT* Context);
  }
 diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
-index 7fd71d24b..1c72cbfc6 100644
+index 476f9728a..2a42a4a8f 100644
 --- a/Source/Windows/ARM64EC/Module.cpp
 +++ b/Source/Windows/ARM64EC/Module.cpp
-@@ -135,8 +135,19 @@ struct ThreadCPUArea {
+@@ -137,9 +137,20 @@ struct ThreadCPUArea {
    }
  };
  
@@ -249,14 +255,15 @@ index 7fd71d24b..1c72cbfc6 100644
 +};
 +
  struct FrontendThreadData {
+   FEX::Windows::ScopedHandle ThreadHandle;
    bool InLockedRWXRead {};
 +  DebugRegisters Debug {};
 +  // Where the last execute breakpoint trapped, so that its exception context reports RF
 +  uint64_t BreakpointHitRIP {};
+   FrontendThreadData(FEX::Windows::ScopedHandle&& ThreadHandle)
+     : ThreadHandle {std::move(ThreadHandle)} {}
  };
- 
- namespace {
-@@ -167,6 +178,58 @@ FrontendThreadData* GetFrontendThreadData(FEXCore::Core::InternalThreadState* Th
+@@ -172,6 +183,58 @@ FrontendThreadData* GetFrontendThreadData(FEXCore::Core::InternalThreadState* Th
    return static_cast<FrontendThreadData*>(Thread->FrontendPtr);
  }
  
@@ -315,7 +322,7 @@ index 7fd71d24b..1c72cbfc6 100644
  bool IsEmulatorStackAddress(const ThreadCPUArea CPUArea, uint64_t Address) {
    return Address <= CPUArea.EmulatorStackBase() && Address >= CPUArea.EmulatorStackLimit();
  }
-@@ -501,6 +564,24 @@ static void RethrowGuestException(const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT&
+@@ -632,6 +695,24 @@ static void RaiseException(FEXCore::Core::InternalThreadState* Thread, const EXC
    EFlags &= ~(1 << FEXCore::X86State::RFLAG_TF_RAW_LOC);
    CTX->SetFlagsFromCompactedEFLAGS(Thread, EFlags);
  
@@ -340,8 +347,8 @@ index 7fd71d24b..1c72cbfc6 100644
    BOOL FirstChance = TRUE;
    EXCEPTION_RECORD GuestRec = FEX::Windows::HandleGuestException(Fault, Rec, GuestContext.Pc, GuestContext.X8, GuestContext.X0, FirstChance);
    if (GuestRec.ExceptionCode == EXCEPTION_SINGLE_STEP) {
-@@ -783,6 +864,19 @@ NTSTATUS ResetToConsistentState(EXCEPTION_RECORD* Exception, CONTEXT* GuestConte
-     NtContinueNative(NativeContext, false);
+@@ -1064,6 +1145,19 @@ NTSTATUS ResetToConsistentState(EXCEPTION_RECORD* Exception, CONTEXT* GuestConte
+     }
    }
  
 +  // The exception goes to the guest's handlers, give them the debug registers
@@ -360,7 +367,7 @@ index 7fd71d24b..1c72cbfc6 100644
    CPUArea.Area->InSimulation = false;
    CPUArea.Area->InSyscallCallback = false;
    return STATUS_SUCCESS;
-@@ -1006,6 +1100,13 @@ NTSTATUS ThreadInit() {
+@@ -1296,6 +1390,13 @@ NTSTATUS ThreadInit() {
      if (StatAllocHandler) {
        Thread->ThreadStats = StatAllocHandler->AllocateSlot(ThreadTID);
      }
@@ -374,7 +381,7 @@ index 7fd71d24b..1c72cbfc6 100644
    }
  
    CPUArea.ThreadState() = Thread;
-@@ -1043,6 +1144,7 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
+@@ -1333,6 +1434,7 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
  
    {
      std::scoped_lock Lock(ThreadCreationMutex);
@@ -382,7 +389,7 @@ index 7fd71d24b..1c72cbfc6 100644
      auto it = Threads.find(ThreadTID);
      if (it == Threads.end()) {
        // Thread already terminated
-@@ -1071,6 +1173,57 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
+@@ -1361,6 +1463,57 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
    return STATUS_SUCCESS;
  }
  

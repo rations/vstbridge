@@ -37,11 +37,11 @@ vstbridge_upstream_version="$5"
 
 # Package versions. These live here rather than in versions.sh, whose hash is the Wine build's
 # cache key. Bump a revision for a packaging-only change.
-FEX_VERSION=2609.137  # FEX_COMMIT in versions.sh is FEX-2609-137-g0df84d384
+FEX_VERSION=2612  # FEX_COMMIT in versions.sh is FEX-2612
 # MONO_VERSION and MONO_SHA (arm64) in Wine's dlls/appwiz.cpl/addons.c
 WINE_MONO_VERSION=11.3.0
 WINE_MONO_SHA256_ARM64=b0c47d374efaf22cbff76cb10488ac2d1627b067e085aef7acec573884120e0f
-WINE_FEX_REVISION=2
+WINE_FEX_REVISION=1
 # wine-fex-mono used WINE_FEX_REVISION up to 11.3.0-pivuan2 (published), so it has its own now
 WINE_MONO_REVISION=4
 VSTBRIDGE_REVISION=1

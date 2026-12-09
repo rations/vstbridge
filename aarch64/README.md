@@ -6,7 +6,9 @@ through Wine's ARM64EC support and FEX's `libarm64ecfex.dll`.
 
 ## What's here
 
-- `versions.sh`: pinned Wine, wine-staging, llvm-mingw and FEX versions.
+- `versions.sh`: pinned Wine, wine-staging, llvm-mingw and FEX versions (now Wine and
+  wine-staging 12.0-rc1, FEX-2612). The package version writes a release candidate as
+  `12.0~rc1`, so that the final release sorts after it.
 - `build-wine.sh`: builds wine-staging for `arm64ec,aarch64,i386` with the patches below,
   installed to `/opt/vstbridge/wine`.
 - `build-fex.sh`: builds FEX's `libarm64ecfex.dll`, `libwow64fex.dll` and their unixlibs, with
@@ -32,12 +34,13 @@ through Wine's ARM64EC support and FEX's `libarm64ecfex.dll`.
   - `0007`: the x64 debug registers (Dr0-Dr3, Dr6, Dr7) and the resume flag of ARM64EC threads
     go to FEX (FEX patch `0002`) instead of being dropped. iLok-protected plugins (PACE, such as
     Neural DSP's) set execute breakpoints on their own threads and fail with `c0000409` when they
-    don't trap.
+    don't trap. Since Wine 12 it passes them on only after `context_x64_to_arm()` has accepted the
+    context (Wine 12 checks its XSTATE there).
   - Wine 11.19 needed an `0008` for the Pi's GPU: win32u read the OpenGL extensions with
     `glGetString()`, which returns none in the OpenGL 3.1 contexts without the compatibility
     profile that Mesa's V3D driver offers, and crashed while holding a display lock, so
-    `explorer.exe` and every program that opened a window hung. Wine 11.20 reads them with
-    `glGetStringi()` there itself (upstream commit 763d1c4b910).
+    `explorer.exe` and every program that opened a window hung. Wine 11.20 and later read them
+    with `glGetStringi()` there themselves (upstream commit 763d1c4b910).
 - `fex/patches/`:
   - `0001`: FEX's JIT code buffer can grow to 512 MB instead of 128 MB. PACE License Services
     (`LDSvc.exe`, 92 MB of x86-64 code) needs more while it serves a plugin. With 128 MB, FEX
@@ -45,7 +48,9 @@ through Wine's ARM64EC support and FEX's `libarm64ecfex.dll`.
     license. The buffer is only reserved, so other programs use no more memory.
   - `0002`: x86 execute breakpoints. FEX keeps each thread's debug registers (from Wine patch
     `0007`) and raises `EXCEPTION_SINGLE_STEP` before an instruction at an enabled Dr0-Dr3
-    address, with Dr6 and the resume flag as on x86. Data breakpoints aren't emulated.
+    address, with Dr6 and the resume flag as on x86. Data breakpoints aren't emulated. FEX has had
+    debug registers of its own since FEX-2611, but only for WoW64: its ARM64EC part is disabled
+    until Wine passes the registers on, so this patch is still needed for 64-bit plugins.
 
 - `build-debs.sh`: packages everything for the Pivuan apt repository (below).
 
