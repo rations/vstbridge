@@ -188,7 +188,9 @@ bash ilok-wine-fix.sh undo     # restore Wine's own files and settings
 
 Then download the iLok installer from [ilok.com](https://www.ilok.com) and run it with `wine LicenseSupport.exe`. It is not included with vstbridge. It also needs Wine Mono, which Wine normally offers to install.
 
-You can undo the fix once iLok is installed. Apply it again before you update or reinstall iLok. If you keep it, run `apply` again after upgrading Wine: Wine doesn't update the patched files.
+Keep the fix if you want to update iLok from within iLok License Manager: updates need it too. You can also undo it once iLok is installed, and apply it again before you update or reinstall iLok. If you keep it, run `apply` again after upgrading Wine: Wine doesn't update the patched files.
+
+With the fix from vstbridge 0.0.7, iLok updates fail with error `0x80070643`, and iLok License Manager is gone afterwards. To repair that, close all Windows programs, update the fix by running `install.sh` or `ilok-wine-fix.sh apply` from a newer release, and run the iLok installer again.
 
 The fix is for iLok's installer, which all iLok-protected plugins share. Whether a plugin itself works under Wine depends on the plugin. iLok treats every Wine prefix as a separate computer, so install your plugins in the same prefix, and deactivate your licenses before deleting it.
 

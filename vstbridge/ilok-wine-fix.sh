@@ -27,7 +27,15 @@
 # 2. sechost.dll (32-bit): wraps QueryServiceConfig2W. Wine can't report a service's failure
 #    actions and fails with ERROR_INVALID_LEVEL, which makes the installer give up. The wrapper
 #    calls Wine's function first, and only for that error answers "none set", as Windows does for
-#    a service without failure actions. Only msiexec.exe is told to use this copy.
+#    a service without failure actions.
+#
+# 3. sechost.dll (64-bit): wraps ControlService. An iLok update first removes the old version, and
+#    Wine then asks iLok's service to stop, but doesn't wait for it. The service never finishes
+#    stopping under Wine, so the update can't create it again and fails with 0x80070643. After a
+#    stop request, the wrapper waits up to 15 seconds for the service to stop. If it is still
+#    stopping then, it ends the service's process.
+#
+# Only msiexec.exe is told to use the copies of sechost.dll.
 #
 # Each patched copy also loses Wine's "builtin" marker, and gets a DllOverrides entry, so that
 # Wine loads it instead of its own.
@@ -35,16 +43,14 @@
 # Wine doesn't update patched files when it is upgraded, so they are always made from the files of
 # the Wine that is installed now, and "state" compares them with those.
 #
-# An earlier version of this fix also replaced the 64-bit sechost.dll, and set the sechost override
-# for every program. Applying and undoing both clean that up.
+# An earlier version of this fix set the sechost override for every program. Applying and undoing
+# both remove that.
 
-files='system32/msiexec.exe system32/rundll32.exe syswow64/msiexec.exe syswow64/rundll32.exe
-       syswow64/sechost.dll'
-old_files='system32/sechost.dll'                       # from the earlier version
+files='system32/msiexec.exe system32/rundll32.exe system32/sechost.dll
+       syswow64/msiexec.exe syswow64/rundll32.exe syswow64/sechost.dll'
 overrides='HKCU\Software\Wine\DllOverrides'
 msiexec_overrides='HKCU\Software\Wine\AppDefaults\msiexec.exe\DllOverrides'
-marker=57696e65206275696c74696e20444c4c                  # "Wine builtin DLL"
-function_name=517565727953657276696365436f6e666967325700 # "QueryServiceConfig2W", zero-ended
+marker=57696e65206275696c74696e20444c4c  # "Wine builtin DLL"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
@@ -53,6 +59,7 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 hex() { od -An -v -tx1 -j"$2" -N"$3" "$1" | tr -d ' \n'; }                       # file offset size
 u16() { od -An -v -tu2 -j"$2" -N2 "$1" | tr -d ' \n'; }                          # file offset
 u32() { od -An -v -tu4 -j"$2" -N4 "$1" | tr -d ' \n'; }                          # file offset
+name_hex() { printf '%s\0' "$1" | od -An -v -tx1 | tr -d ' \n'; }                  # zero-ended
 size() { wc -c < "$1" | tr -d ' '; }
 
 le32() {
@@ -101,7 +108,7 @@ file_offset() {  # address in memory; sets offset
 
 # i386 code for QueryServiceConfig2W(service, level, buffer, size, ret_size).
 # Arguments: its address, the address of Wine's function. Sets code.
-wrapper_code() {
+query_wrapper() {
 	local o=$2 a=$1
 	code=8b442408                            # mov eax, [esp+8]          level
 	code+=83f802                             # cmp eax, 2                FAILURE_ACTIONS
@@ -145,53 +152,144 @@ wrapper_code() {
 	code+=c21400                             # ret 20
 }
 
-patch_sechost() {
-	local f=$1 optional table section_align file_align i s end=0 last
-	local exports_rva exports_size exports functions names ordinals total name_rvas entry=''
-	local original header rva length padded start
+# x86-64 code for ControlService(service, control, status).
+# Arguments: its address, the addresses of Wine's function and of QueryServiceStatusEx, and those of
+# the pointers to GetModuleHandleW, GetProcAddress and Sleep. Sets code.
+control_wrapper() {
+	local a=$1 o=$2 query=$3 module=$4 proc=$5 sleep=$6
+	code=83fa01                              # cmp edx, 1                SERVICE_CONTROL_STOP
+	code+=7405                               # je stop
+	code+=e9$(le32 $((o - a - 0x0a)))        # jmp original
+	code+=5356574883ec70                     # stop: push rbx, rsi, rdi; sub rsp, 0x70
+	code+=4889cb                             # mov rbx, rcx              service
+	code+=e8$(le32 $((o - a - 0x19)))        # call original
+	code+=89c7                               # mov edi, eax              its result
+	code+=658b04256800000089442468           # save the last error
+	code+=31f6                               # xor esi, esi              tenths of a second
+	code+=4889d931d2                         # again: mov rcx, rbx; xor edx, edx
+	code+=4c8d44243041b924000000             # lea r8, [rsp+0x30]; mov r9d, 36  the status
+	code+=488d4424284889442420               # fifth argument: &needed
+	code+=e8$(le32 $((query - a - 0x48)))    # call QueryServiceStatusEx
+	code+=85c00f84c5000000                   # test eax, eax; je done
+	code+=8b442434                           # mov eax, [rsp+0x34]       the state
+	code+=83f8010f84b8000000                 # cmp eax, 1; je done       SERVICE_STOPPED
+	code+=83f8037419                         # cmp eax, 3; je pending    SERVICE_STOP_PENDING
+	code+=85ff0f84ab000000                   # test edi, edi; je done    it refused to stop
+	code+=81fe960000000f839f000000           # cmp esi, 150; jae done    it ignores the request
+	code+=e980000000                         # jmp next
+	code+=81fe960000007578                   # pending: cmp esi, 150; jne next
+	code+=f6442430107471                     # is it a process of its own? if not: je next
+	code+=488d0d9a000000                     # lea rcx, "kernel32.dll"
+	code+=ff15$(le32 $((module - a - 0x97))) # call GetModuleHandleW
+	code+=48894424584889c1                   # mov [rsp+0x58], rax; mov rcx, rax
+	code+=488d159f000000                     # lea rdx, "OpenProcess"
+	code+=ff15$(le32 $((proc - a - 0xac)))   # call GetProcAddress
+	code+=b90100000031d2                     # mov ecx, 1; xor edx, edx  PROCESS_TERMINATE
+	code+=448b44244c                         # mov r8d, [rsp+0x4c]       the process id
+	code+=ffd04885c0743c                     # call OpenProcess; test rax, rax; je next
+	code+=4889442460488b4c2458               # mov [rsp+0x60], rax; mov rcx, [rsp+0x58]
+	code+=488d1581000000                     # lea rdx, "TerminateProcess"
+	code+=ff15$(le32 $((proc - a - 0xd6)))   # call GetProcAddress
+	code+=488b4c2460ba2b040000ffd0           # call TerminateProcess     ERROR_PROCESS_ABORTED
+	code+=488b4c2458                         # mov rcx, [rsp+0x58]
+	code+=488d1574000000                     # lea rdx, "CloseHandle"
+	code+=ff15$(le32 $((proc - a - 0xf4)))   # call GetProcAddress
+	code+=488b4c2460ffd0                     # call CloseHandle
+	code+=ffc681fec80000007710               # next: inc esi; cmp esi, 200; ja done
+	code+=b964000000                         # mov ecx, 100
+	code+=ff15$(le32 $((sleep - a - 0x110))) # call Sleep
+	code+=e914ffffff                         # jmp again
+	code+=8b44246865890425680000             # done: restore the last error
+	code+=0089f8                             # mov eax, edi
+	code+=4883c4705f5e5bc3                   # restore the registers; ret
+	code+=6b00650072006e0065006c00330032002e0064006c006c000000  # L"kernel32.dll"
+	code+=$(name_hex OpenProcess)$(name_hex TerminateProcess)$(name_hex CloseHandle)
+}
 
-	read_header "$f"
-	[ "$(u16 "$f" $((pe + 4)))" = 332 ] || die "$f is not a 32-bit file"
-	count=$(u16 "$f" $((pe + 6)))
+read_sections() {  # sets optional, directories, table, the sections and the end of the image
+	local i s last
+	read_header "$1"
+	count=$(u16 "$1" $((pe + 6)))
 	optional=$((pe + 24))
-	table=$((optional + $(u16 "$f" $((pe + 20)))))
-	section_align=$(u32 "$f" $((optional + 32)))
-	file_align=$(u32 "$f" $((optional + 36)))
-	virtual_size=() address=() raw_size=() raw=()
+	table=$((optional + $(u16 "$1" $((pe + 20)))))
+	section_align=$(u32 "$1" $((optional + 32)))
+	file_align=$(u32 "$1" $((optional + 36)))
+	case $(u16 "$1" $((pe + 4))) in
+	332) machine=i386 directories=$((optional + 96)) ;;
+	34404) machine=x86_64 directories=$((optional + 112)) ;;
+	*) die "$1 is for another processor" ;;
+	esac
+	end=0 virtual_size=() address=() raw_size=() raw=()
 	for ((i = 0; i < count; i++)); do
-		s=($(od -An -v -tu4 -j$((table + 40 * i + 8)) -N16 "$f"))
+		s=($(od -An -v -tu4 -j$((table + 40 * i + 8)) -N16 "$1"))
 		virtual_size[i]=${s[0]} address[i]=${s[1]} raw_size[i]=${s[2]} raw[i]=${s[3]}
 		last=$((s[1] + (s[0] > s[2] ? s[0] : s[2])))
 		((last > end)) && end=$last
 	done
+}
 
-	# Find the function in the export table
-	exports_rva=$(u32 "$f" $((optional + 96)))
-	exports_size=$(u32 "$f" $((optional + 100)))
+find_export() {  # file name; sets original (its address) and entry (where the file has that)
+	local exports_rva exports_size exports functions names ordinals total rvas i
+	local name=$(name_hex "$2")
+	exports_rva=$(u32 "$1" "$directories")
+	exports_size=$(u32 "$1" $((directories + 4)))
 	file_offset "$exports_rva"; exports=$offset
-	file_offset "$(u32 "$f" $((exports + 28)))"; functions=$offset
-	file_offset "$(u32 "$f" $((exports + 32)))"; names=$offset
-	file_offset "$(u32 "$f" $((exports + 36)))"; ordinals=$offset
-	total=$(u32 "$f" $((exports + 24)))
-	name_rvas=($(od -An -v -tu4 -j"$names" -N$((4 * total)) "$f"))
+	file_offset "$(u32 "$1" $((exports + 28)))"; functions=$offset
+	file_offset "$(u32 "$1" $((exports + 32)))"; names=$offset
+	file_offset "$(u32 "$1" $((exports + 36)))"; ordinals=$offset
+	total=$(u32 "$1" $((exports + 24)))
+	rvas=($(od -An -v -tu4 -j"$names" -N$((4 * total)) "$1"))
 	for ((i = 0; i < total; i++)); do
-		file_offset "${name_rvas[i]}"
-		if [ "$(hex "$f" "$offset" 21)" = "$function_name" ]; then
-			entry=$((functions + 4 * $(u16 "$f" $((ordinals + 2 * i)))))
-			break
-		fi
+		file_offset "${rvas[i]}"
+		[ "$(hex "$1" "$offset" $((${#name} / 2)))" = "$name" ] || continue
+		entry=$((functions + 4 * $(u16 "$1" $((ordinals + 2 * i)))))
+		original=$(u32 "$1" "$entry")
+		((original < exports_rva || original >= exports_rva + exports_size)) ||
+			die "$2 is forwarded to another file in $1"
+		return
 	done
-	[ -n "$entry" ] || die "QueryServiceConfig2W not found in $f"
-	original=$(u32 "$f" "$entry")
-	((original >= exports_rva && original < exports_rva + exports_size)) &&
-		die "QueryServiceConfig2W is forwarded to another file in $f"
+	die "$2 not found in $1"
+}
 
-	# Add the wrapper as a new section, and point the export table to it
+find_import() {  # 64-bit file, name; sets pointer: the address of the pointer to that function
+	local name=$(name_hex "$2") descriptor s thunks i
+	file_offset "$(u32 "$1" $((directories + 8)))"
+	for ((descriptor = offset; ; descriptor += 20)); do
+		s=($(od -An -v -tu4 -j"$descriptor" -N20 "$1"))
+		((s[3] != 0)) || break
+		file_offset $((s[0] ? s[0] : s[4]))
+		thunks=($(od -An -v -tu4 -j"$offset" -N8192 "$1"))
+		for ((i = 0; thunks[i] || thunks[i + 1]; i += 2)); do
+			((thunks[i + 1] == 0)) || continue  # imported by number
+			file_offset "${thunks[i]}"
+			[ "$(hex "$1" $((offset + 2)) $((${#name} / 2)))" = "$name" ] || continue
+			pointer=$((s[4] + 4 * i))
+			return
+		done
+	done
+	die "$2 is not imported by $1"
+}
+
+patch_sechost() {
+	local f=$1 header rva length padded start query module proc
+	read_sections "$f"
 	header=$((table + 40 * count))
 	((header + 40 <= $(u32 "$f" $((optional + 60))))) &&
 		[ -z "$(hex "$f" "$header" 40 | tr -d 0)" ] || die "no room for another section in $f"
 	rva=$(align "$end" "$section_align")
-	wrapper_code "$rva" "$original"
+	if [ "$machine" = i386 ]; then
+		find_export "$f" QueryServiceConfig2W
+		query_wrapper "$rva" "$original"
+	else
+		find_import "$f" GetModuleHandleW; module=$pointer
+		find_import "$f" GetProcAddress; proc=$pointer
+		find_import "$f" Sleep
+		find_export "$f" QueryServiceStatusEx; query=$original
+		find_export "$f" ControlService
+		control_wrapper "$rva" "$original" "$query" "$module" "$proc" "$pointer"
+	fi
+
+	# Add the wrapper as a new section, and point the export table to it
 	length=$((${#code} / 2))
 	padded=$(align "$length" "$file_align")
 	start=$(align "$(size "$f")" "$file_align")
@@ -309,7 +407,7 @@ build() {  # puts the patched files in $work
 	work=$(mktemp -d) || die "Can't create a temporary folder"
 	trap 'rm -rf "${work:?}"' EXIT
 	mkdir "$work/system32" "$work/syswow64"
-	for f in $files $old_files; do
+	for f in $files; do
 		path=$windows/$f
 		find_source "$f"
 		if [ -z "$source" ] ||
@@ -317,7 +415,6 @@ build() {  # puts the patched files in $work
 			die "$path isn't Wine's own file, and there is no .orig backup of it." \
 				'Nothing was changed.'
 		fi
-		case $f in $old_files) continue ;; esac
 		cat "$source" > "$work/$f" && (patch_file "$work/$f") ||
 			die "Can't patch $source. Nothing was changed."
 	done
@@ -354,10 +451,7 @@ apply() {
 	find_installed
 	# Build everything first, so that a problem leaves the prefix as it was
 	build
-	# The earlier version's changes. The setting goes first: with it, Wine doesn't start any more
-	# once the file is its own again.
-	remove_setting "$overrides" sechost
-	for f in $old_files; do restore_file "$f"; done
+	remove_setting "$overrides" sechost  # from the earlier version
 	for f in $files; do
 		path=$windows/$f
 		find_source "$f"
@@ -387,7 +481,7 @@ undo() {
 	remove_setting "$overrides" rundll32.exe
 	remove_setting "$overrides" sechost
 	remove_setting "$msiexec_overrides" sechost
-	for f in $files $old_files; do restore_file "$f"; done
+	for f in $files; do restore_file "$f"; done
 	wait_for_wine
 	echo "Done. The prefix uses Wine's own files again."
 }
@@ -397,12 +491,11 @@ find_state() {  # sets state
 	state=noprefix
 	[ -d "$windows/syswow64" ] || return
 	state=none
-	for f in $files $old_files; do is_changed "$f" && changed=1; done
+	for f in $files; do is_changed "$f" && changed=1; done
 	[ -n "$changed" ] || has_settings || return
 	state=outdated
 	have_wine || return
 	find_installed
-	for f in $old_files; do is_changed "$f" && return; done
 	(
 		build
 		for f in $files; do
@@ -422,7 +515,7 @@ state() {
 
 status() {
 	local f path what
-	for f in $files $old_files; do
+	for f in $files; do
 		path=$windows/$f
 		if [ ! -e "$path" ]; then what=missing
 		elif is_builtin "$path"; then what="Wine's own"
@@ -435,8 +528,8 @@ status() {
 	case $state in
 	none) echo 'The iLok fix is not installed.' ;;
 	current) echo 'The iLok fix is installed and up to date.' ;;
-	outdated) echo 'The iLok fix is incomplete, or made for another version of Wine. Run "apply" to' \
-		'update it, or "undo" to remove it.' ;;
+	outdated) echo 'The iLok fix is incomplete, or made by an older version of this script or for' \
+		'another version of Wine. Run "apply" to update it, or "undo" to remove it.' ;;
 	esac
 }
 
@@ -446,7 +539,7 @@ ask_undo() {
 	case $state in noprefix | none) return 0 ;; esac
 	echo "The iLok fix is still installed in $prefix."
 	if [ -t 0 ] && [ -t 1 ]; then
-		echo "iLok only needs it while its installer runs."
+		echo "iLok only needs it to install, update or remove iLok License Manager."
 		printf 'Remove the iLok fix too? [y/N] '
 		read -r answer
 		echo

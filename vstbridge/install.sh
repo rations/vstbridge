@@ -198,8 +198,9 @@ if [ -f "$SCRIPT_DIR/ilok-wine-fix.sh" ] && [ -t 0 ] && [ -t 1 ]; then
             printf "Press Enter to keep it, or type r to remove it: "
             ;;
         outdated)
-            echo "  The iLok fix in $PREFIX is incomplete, or made for another version of"
-            echo "  Wine. Close any running Windows programs before updating or removing it."
+            echo "  The iLok fix in $PREFIX is out of date: it comes from an older vstbridge,"
+            echo "  was made for another version of Wine, or is incomplete. Close any running"
+            echo "  Windows programs before updating or removing it."
             echo ""
             printf "Update the iLok fix? [y/N], or type r to remove it: "
             ;;

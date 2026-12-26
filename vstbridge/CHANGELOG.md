@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Updating iLok License Manager failed with error `0x80070643` with the iLok
+  fix from 0.0.7, and left iLok uninstalled. Wine doesn't wait for iLok's
+  service to stop before the update replaces it, and the service never finishes
+  stopping under Wine. `ilok-wine-fix.sh` now also patches the prefix's 64-bit
+  `sechost.dll`, so that the installer waits for the service and ends it if it
+  hangs. `install.sh` offers to update the fix if you have the one from 0.0.7.
+
 ## [0.0.7] - 2026-12-26
 
 ### Added
