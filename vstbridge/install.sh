@@ -31,6 +31,16 @@ APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 # ── Uninstall ────────────────────────────────────────────────────────────────
 
 if [ "$UNINSTALL" -eq 1 ]; then
+    # The script that undoes the iLok fix stays if the user keeps the fix
+    FIX="$DATA_DIR/ilok-wine-fix.sh"
+    if [ -f "$FIX" ]; then
+        if bash "$FIX" ask-undo; then
+            rm -f "$FIX"
+        else
+            echo "Kept the iLok fix. To remove it later:  bash \"$FIX\" undo"
+        fi
+    fi
+
     echo "Removing bridge and tool files from $DATA_DIR"
     rm -f \
         "$DATA_DIR"/libvstbridge-vst2.so \
@@ -104,7 +114,8 @@ for f in \
     vstbridge-host-arm64.exe \
     vstbridge-host-arm64-unixlib.so \
     vstbridgectl \
-    vstbridgectl-gtk
+    vstbridgectl-gtk \
+    ilok-wine-fix.sh
 do
     if [ -f "$SCRIPT_DIR/$f" ]; then
         cp "$SCRIPT_DIR/$f" "$DATA_DIR/$f"
@@ -167,3 +178,56 @@ if [ ! -f "$SCRIPT_DIR/vstbridge-host-unixlib.so" ]; then
     echo " Install DXVK via winetricks:  winetricks dxvk - for older hardware try dxvk1092"
     echo " as the latest dxvk can cause your DAW to freeze."
 fi 
+
+# ── Optional: let the iLok installer run under Wine ───────────────────────────
+
+# Only asked in a terminal, so that scripted installs don't wait for an answer. The aarch64
+# build doesn't come with this script, because its Wine already has these fixes.
+if [ -f "$SCRIPT_DIR/ilok-wine-fix.sh" ] && [ -t 0 ] && [ -t 1 ]; then
+    # The installed copy, so that the commands shown below keep working when this directory is gone
+    ILOK_FIX="$DATA_DIR/ilok-wine-fix.sh"
+    PREFIX="${WINEPREFIX:-$HOME/.wine}"
+    state=$(bash "$ILOK_FIX" state 2>/dev/null) || state=
+
+    echo ""
+    echo "Optional: iLok fix"
+    case "$state" in
+        current)
+            echo "  The iLok fix is already installed in $PREFIX and up to date."
+            echo ""
+            printf "Press Enter to keep it, or type r to remove it: "
+            ;;
+        outdated)
+            echo "  The iLok fix in $PREFIX is incomplete, or made for another version of"
+            echo "  Wine. Close any running Windows programs before updating or removing it."
+            echo ""
+            printf "Update the iLok fix? [y/N], or type r to remove it: "
+            ;;
+        *)
+            echo "  The iLok installer (LicenseSupport.exe) fails under Wine. This fix patches the"
+            echo "  copies of Wine's files in $PREFIX so that it can run."
+            echo "  The iLok installer is not included: download it from https://www.ilok.com and"
+            echo "  run it yourself afterwards. Close any running Windows programs first."
+            echo ""
+            printf "Install the iLok fix? [y/N] "
+            ;;
+    esac
+    read -r answer || answer=
+
+    action=
+    case "$state:$answer" in
+        current:[Rr]|outdated:[Rr]) action=undo ;;
+        current:*) ;;
+        *:[Yy]|*:[Yy][Ee][Ss]) action=apply ;;
+    esac
+    if [ -n "$action" ]; then
+        echo ""
+        if ! bash "$ILOK_FIX" "$action"; then
+            echo ""
+            echo "vstbridge is installed, but changing the iLok fix failed. To try it again:"
+            echo "  bash \"$ILOK_FIX\" $action"
+        elif [ "$action" = apply ]; then
+            echo "To undo the fix:  bash \"$ILOK_FIX\" undo"
+        fi
+    fi
+fi

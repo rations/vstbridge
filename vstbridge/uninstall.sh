@@ -6,6 +6,16 @@ set -e
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/vstbridge"
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
+# The script that undoes the iLok fix stays if the user keeps the fix
+FIX="$DATA_DIR/ilok-wine-fix.sh"
+if [ -f "$FIX" ]; then
+    if bash "$FIX" ask-undo; then
+        rm -f "$FIX"
+    else
+        echo "Kept the iLok fix. To remove it later:  bash \"$FIX\" undo"
+    fi
+fi
+
 echo "Removing bridge and tool files from $DATA_DIR"
 rm -f \
     "$DATA_DIR"/libvstbridge-vst2.so \

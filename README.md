@@ -108,6 +108,8 @@ Each tarball comes with a `.sha256` file. You can check the download with `sha25
 
 The installer copies everything to `~/.local/share/vstbridge/` and adds `vstbridgectl-gtk` to your application menu. No root or sudo is required.
 
+At the end, the installer asks whether to install the iLok fix; see [iLok](#ilok). Answer no if you don't use iLok.
+
 After installing, open **vstbridgectl** from your application menu, or run it directly:
 
 ```bash
@@ -173,6 +175,23 @@ Add whichever paths apply to your plugin formats, then do a full plugin rescan i
 
 If you are migrating from yabridge, update your DAW's scan paths from `~/.vst/yabridge/`, `~/.vst3/yabridge/`, and `~/.clap/yabridge/` to the vstbridge equivalents above.
 
+### iLok
+
+iLok's installer (PACE License Support, `LicenseSupport.exe`) fails under Wine. The x86_64 release includes a script that fixes this by patching the copies of Wine's files in your Wine prefix. `install.sh` offers to run it, and if the fix is already there, to update or remove it. Close all Windows programs first, including audio programs that use Windows plugins, because Wine only starts using the patched files after they have ended. You can also run the script yourself:
+
+```bash
+cd ~/.local/share/vstbridge
+bash ilok-wine-fix.sh apply    # patch ~/.wine, or the prefix in WINEPREFIX
+bash ilok-wine-fix.sh status   # show what is patched, and whether it is up to date
+bash ilok-wine-fix.sh undo     # restore Wine's own files and settings
+```
+
+Then download the iLok installer from [ilok.com](https://www.ilok.com) and run it with `wine LicenseSupport.exe`. It is not included with vstbridge. It also needs Wine Mono, which Wine normally offers to install.
+
+You can undo the fix once iLok is installed. Apply it again before you update or reinstall iLok. If you keep it, run `apply` again after upgrading Wine: Wine doesn't update the patched files.
+
+The fix is for iLok's installer, which all iLok-protected plugins share. Whether a plugin itself works under Wine depends on the plugin. iLok treats every Wine prefix as a separate computer, so install your plugins in the same prefix, and deactivate your licenses before deleting it.
+
 ---
 
 ## Uninstalling
@@ -184,7 +203,7 @@ chmod +x uninstall.sh
 ./uninstall.sh
 ```
 
-This removes all files from `~/.local/share/vstbridge/` and the desktop entry. Your plugin configuration (`~/.config/vstbridgectl/config.toml`) and any per-plugin `vstbridge.toml` files are left untouched.
+This removes all files from `~/.local/share/vstbridge/` and the desktop entry. Your plugin configuration (`~/.config/vstbridgectl/config.toml`) and any per-plugin `vstbridge.toml` files are left untouched. If the [iLok fix](#ilok) is installed, the uninstaller asks whether to remove it too.
 
 ---
 

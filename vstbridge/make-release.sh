@@ -233,6 +233,7 @@ vstbridgectl-gtk
 scripts='
 install.sh
 uninstall.sh
+ilok-wine-fix.sh
 '
 
 for f in $libraries $launchers; do cp "$build/$f" "$out/$f"; done
@@ -445,7 +446,7 @@ if ! ( cd "$check/$top" && run_as_tester sh ./install.sh ) >"$stage/install.log"
     tail -30 "$stage/install.log" >&2
     die "the shipped install.sh failed"
 fi
-for f in $libraries $launchers $host32 $tools; do
+for f in $libraries $launchers $host32 $tools ilok-wine-fix.sh; do
     [ -x "$data/$f" ] || die "install.sh did not install $f as an executable"
     cmp -s "$check/$top/$f" "$data/$f" || die "install.sh installed a different $f"
 done

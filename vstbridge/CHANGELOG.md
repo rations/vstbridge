@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- The x86_64 release includes `ilok-wine-fix.sh`, which lets iLok's installer
+  (PACE License Support) run under Wine, and `install.sh` offers to run it at
+  the end. It patches the copies of Wine's files in the Wine prefix. If the fix
+  is already there, `install.sh` offers to remove it, or to update it when it
+  was made for another version of Wine, and `uninstall.sh` offers to remove it.
+  The iLok installer itself is not included. The aarch64 packages don't need
+  the fix: their Wine already has it.
+
 ## [0.0.6] - 2026-12-09
 
 ### Added
